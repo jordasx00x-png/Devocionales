@@ -37,6 +37,12 @@ service cloud.firestore {
       );
     }
 
+    function isAreaLeader(areaId) {
+      return isActiveMember()
+        && exists(/databases/$(database)/documents/churchAreas/$(areaId))
+        && get(/databases/$(database)/documents/churchAreas/$(areaId)).data.leaderUid == request.auth.uid;
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -288,18 +294,19 @@ service cloud.firestore {
 
     function isValidChurchArea(data, areaId) {
       return data.keys().hasAll(['id', 'name', 'leaderUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'name', 'leaderUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'leaderUid', 'assignedDevotionalId', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && data.id == areaId
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
         && data.leaderUid is string && data.leaderUid.size() <= 128
         && (data.leaderUid == '' || isValidId(data.leaderUid))
+        && (!('assignedDevotionalId' in data) || data.assignedDevotionalId is string && data.assignedDevotionalId.size() <= 128 && (data.assignedDevotionalId == '' || isValidId(data.assignedDevotionalId)))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     match /churchAreas/{areaId} {
-      allow get, list: if isAdmin();
+      allow get, list: if isAdmin() || (isActiveMember() && resource.data.leaderUid == request.auth.uid);
       allow create: if isAdmin()
         && isValidId(areaId)
         && isValidChurchArea(incoming(), areaId)
@@ -311,7 +318,21 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'leaderUid', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'leaderUid', 'updatedAt'])
+        || isAreaLeader(areaId)
+        && isValidId(areaId)
+        && isValidChurchArea(incoming(), areaId)
+        && incoming().id == existing().id
+        && incoming().name == existing().name
+        && incoming().leaderUid == existing().leaderUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().assignedDevotionalId is string
+        && (incoming().assignedDevotionalId == '' || (
+          isValidId(incoming().assignedDevotionalId)
+          && get(/databases/$(database)/documents/groupDevotionals/$(incoming().assignedDevotionalId)).data.published == true
+        ))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['assignedDevotionalId', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(areaId);
     }
 
