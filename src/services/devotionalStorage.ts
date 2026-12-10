@@ -660,6 +660,7 @@ export async function deleteGroupDevotional(planId: string): Promise<void> {
   recordPlanIdAsDeleted(safeId);
   const path = `groupDevotionals/${safeId}`;
   try {
+    await setDoc(doc(db, 'deletedGroupDevotionals', safeId), { id: safeId, deletedAt: serverTimestamp() });
     await deleteDoc(doc(db, 'groupDevotionals', safeId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
