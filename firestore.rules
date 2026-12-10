@@ -1,0 +1,492 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'jordasx00x@gmail.com'
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isActiveMember() {
+      return isVerifiedUser() && (
+        !exists(/databases/$(database)/documents/members/$(request.auth.uid))
+        || get(/databases/$(database)/documents/members/$(request.auth.uid)).data.active == true
+      );
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemberRecord(data, uid) {
+      return data.keys().hasAll(['uid', 'displayName', 'active', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'active', 'role', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.active is bool
+        && data.role == 'member'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReminder(reminder) {
+      return reminder is map
+        && reminder.keys().hasAll(['enabled', 'time', 'daysOfWeek', 'customMessage'])
+        && reminder.keys().hasOnly(['enabled', 'time', 'daysOfWeek', 'customMessage'])
+        && reminder.enabled is bool
+        && reminder.time is string && reminder.time.size() == 5 && reminder.time.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && reminder.daysOfWeek is list && reminder.daysOfWeek.size() <= 7
+        && (reminder.daysOfWeek.size() == 0 || (reminder.daysOfWeek[0] is int && reminder.daysOfWeek[0] >= 0 && reminder.daysOfWeek[0] <= 6))
+        && reminder.customMessage is string && reminder.customMessage.size() <= 160;
+    }
+
+    function isValidComprehensionQuiz(quiz) {
+      return quiz is list
+        && quiz.size() <= 5
+        && (
+          quiz.size() == 0
+          || (
+            quiz[0] is map
+            && quiz[0].keys().hasAll(['question', 'options', 'correctIndex', 'explanation'])
+            && quiz[0].keys().hasOnly(['question', 'options', 'correctIndex', 'explanation'])
+            && quiz[0].question is string && quiz[0].question.size() <= 220
+            && quiz[0].options is list && quiz[0].options.size() >= 2 && quiz[0].options.size() <= 4
+            && quiz[0].options[0] is string && quiz[0].options[0].size() <= 160
+            && quiz[0].correctIndex is int && quiz[0].correctIndex >= 0 && quiz[0].correctIndex <= 3
+            && quiz[0].explanation is string && quiz[0].explanation.size() <= 280
+          )
+        );
+    }
+
+    function isValidPlanDays(days) {
+      return days is list
+        && days.size() >= 1
+        && days.size() <= 7
+        && days[0] is map
+        && days[0].keys().hasAll(['dayNumber', 'dayLabel', 'title', 'keyVerseRef', 'keyVerseText', 'passageRef', 'passageContext', 'crossReferences', 'reflection', 'questions', 'comprehensionQuiz', 'prayer', 'actionStep', 'completed', 'highlighted', 'highlightTone', 'personalNote'])
+        && days[0].keys().hasOnly(['dayNumber', 'dayLabel', 'title', 'keyVerseRef', 'keyVerseText', 'passageRef', 'passageContext', 'crossReferences', 'reflection', 'questions', 'comprehensionQuiz', 'prayer', 'actionStep', 'completed', 'highlighted', 'highlightTone', 'personalNote'])
+        && days[0].dayNumber is number && days[0].dayNumber >= 1 && days[0].dayNumber <= 7
+        && days[0].dayLabel is string && days[0].dayLabel.size() <= 30
+        && days[0].title is string && days[0].title.size() <= 140
+        && days[0].keyVerseRef is string && days[0].keyVerseRef.size() <= 80
+        && days[0].keyVerseText is string && days[0].keyVerseText.size() <= 600
+        && days[0].passageRef is string && days[0].passageRef.size() <= 100
+        && days[0].passageContext is string && days[0].passageContext.size() <= 1500
+        && days[0].crossReferences is list && days[0].crossReferences.size() <= 4
+        && days[0].reflection is string && days[0].reflection.size() <= 6000
+        && days[0].questions is list && days[0].questions.size() <= 5
+        && isValidComprehensionQuiz(days[0].comprehensionQuiz)
+        && days[0].prayer is string && days[0].prayer.size() <= 1200
+        && days[0].actionStep is string && days[0].actionStep.size() <= 600
+        && days[0].personalNote is string && days[0].personalNote.size() <= 600
+        && days[0].completed is bool
+        && days[0].highlighted is bool
+        && days[0].highlightTone in ['amber', 'sage', 'stone'];
+    }
+
+    function isValidGroupDays(days) {
+      return days is list
+        && days.size() >= 1
+        && days.size() <= 7
+        && days[0] is map
+        && days[0].keys().hasAll(['dayNumber', 'dayLabel', 'title', 'keyVerseRef', 'keyVerseText', 'passageRef', 'passageContext', 'crossReferences', 'reflection', 'questions', 'comprehensionQuiz', 'prayer', 'actionStep'])
+        && days[0].keys().hasOnly(['dayNumber', 'dayLabel', 'title', 'keyVerseRef', 'keyVerseText', 'passageRef', 'passageContext', 'crossReferences', 'reflection', 'questions', 'comprehensionQuiz', 'prayer', 'actionStep'])
+        && days[0].dayNumber is number && days[0].dayNumber >= 1 && days[0].dayNumber <= 7
+        && days[0].dayLabel is string && days[0].dayLabel.size() <= 30
+        && days[0].title is string && days[0].title.size() <= 140
+        && days[0].keyVerseRef is string && days[0].keyVerseRef.size() <= 80
+        && days[0].keyVerseText is string && days[0].keyVerseText.size() <= 600
+        && days[0].passageRef is string && days[0].passageRef.size() <= 100
+        && days[0].passageContext is string && days[0].passageContext.size() <= 1500
+        && days[0].crossReferences is list && days[0].crossReferences.size() <= 4
+        && days[0].reflection is string && days[0].reflection.size() <= 6000
+        && days[0].questions is list && days[0].questions.size() <= 5
+        && isValidComprehensionQuiz(days[0].comprehensionQuiz)
+        && days[0].prayer is string && days[0].prayer.size() <= 1200
+        && days[0].actionStep is string && days[0].actionStep.size() <= 600;
+    }
+
+    function isValidMemberProgressDays(days) {
+      return days is list
+        && days.size() >= 1
+        && days.size() <= 7
+        && days[0] is map
+        && days[0].keys().hasAll(['dayNumber', 'completed', 'highlighted', 'highlightTone', 'personalNote', 'quizAnswers'])
+        && days[0].keys().hasOnly(['dayNumber', 'completed', 'highlighted', 'highlightTone', 'personalNote', 'quizAnswers'])
+        && days[0].dayNumber is number && days[0].dayNumber >= 1 && days[0].dayNumber <= 7
+        && days[0].completed is bool
+        && days[0].highlighted is bool
+        && days[0].highlightTone in ['amber', 'sage', 'stone']
+        && days[0].personalNote is string && days[0].personalNote.size() <= 600
+        && days[0].quizAnswers is list && days[0].quizAnswers.size() <= 5
+        && (days[0].quizAnswers.size() == 0 || (days[0].quizAnswers[0] is int && days[0].quizAnswers[0] >= -1 && days[0].quizAnswers[0] <= 3));
+    }
+
+    function isValidMemberProgress(data, userId, planId) {
+      return data.keys().hasAll(['planId', 'ownerId', 'completedCount', 'days', 'reminder', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['planId', 'ownerId', 'completedCount', 'days', 'reminder', 'createdAt', 'updatedAt'])
+        && isValidId(data.planId)
+        && data.planId == planId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.completedCount is number && data.completedCount >= 0 && data.completedCount <= 7
+        && isValidMemberProgressDays(data.days)
+        && isValidReminder(data.reminder)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateReflectionDays(days) {
+      return days is list
+        && days.size() >= 1
+        && days.size() <= 7
+        && days[0] is map
+        && days[0].keys().hasAll(['dayNumber', 'answers'])
+        && days[0].keys().hasOnly(['dayNumber', 'answers'])
+        && days[0].dayNumber is int && days[0].dayNumber >= 1 && days[0].dayNumber <= 7
+        && days[0].answers is list && days[0].answers.size() <= 5
+        && (days[0].answers.size() == 0 || (days[0].answers[0] is string && days[0].answers[0].size() <= 1000));
+    }
+
+    function isValidPrivateReflections(data, userId, planId) {
+      return data.keys().hasAll(['planId', 'ownerId', 'days', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['planId', 'ownerId', 'days', 'createdAt', 'updatedAt'])
+        && isValidId(data.planId)
+        && data.planId == planId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidPrivateReflectionDays(data.days)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGroupDevotional(data, planId) {
+      return data.keys().hasAll(['id', 'ownerId', 'authorName', 'title', 'subtitle', 'theme', 'focus', 'estimatedMinutes', 'bibleVersion', 'weeklySummary', 'published', 'days', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'authorName', 'title', 'subtitle', 'theme', 'focus', 'estimatedMinutes', 'bibleVersion', 'weeklySummary', 'published', 'days', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == planId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.subtitle is string && data.subtitle.size() <= 180
+        && data.theme is string && data.theme.size() >= 2 && data.theme.size() <= 120
+        && data.focus in ['devocional', 'estudio', 'grupo']
+        && data.estimatedMinutes is number && data.estimatedMinutes >= 5 && data.estimatedMinutes <= 60
+        && data.bibleVersion is string && data.bibleVersion.size() >= 2 && data.bibleVersion.size() <= 40
+        && data.weeklySummary is string && data.weeklySummary.size() >= 1 && data.weeklySummary.size() <= 800
+        && data.published is bool
+        && isValidGroupDays(data.days)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDevotionalPlan(data, userId, planId) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'subtitle', 'theme', 'focus', 'estimatedMinutes', 'bibleVersion', 'weeklySummary', 'days', 'reminder', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'subtitle', 'theme', 'focus', 'estimatedMinutes', 'bibleVersion', 'weeklySummary', 'days', 'reminder', 'shareId', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == planId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.subtitle is string && data.subtitle.size() <= 180
+        && data.theme is string && data.theme.size() >= 2 && data.theme.size() <= 120
+        && data.focus in ['devocional', 'estudio', 'grupo']
+        && data.estimatedMinutes is number && data.estimatedMinutes >= 5 && data.estimatedMinutes <= 60
+        && data.bibleVersion is string && data.bibleVersion.size() >= 2 && data.bibleVersion.size() <= 40
+        && data.weeklySummary is string && data.weeklySummary.size() >= 1 && data.weeklySummary.size() <= 800
+        && isValidPlanDays(data.days)
+        && isValidReminder(data.reminder)
+        && (!('shareId' in data) || (data.shareId is string && data.shareId.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHighlightedVerse(data, userId, verseId) {
+      return data.keys().hasAll(['id', 'ownerId', 'planId', 'planTitle', 'dayNumber', 'verseRef', 'verseText', 'tone', 'note', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'planId', 'planTitle', 'dayNumber', 'verseRef', 'verseText', 'tone', 'note', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == verseId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.planId is string && data.planId.size() <= 128
+        && data.planTitle is string && data.planTitle.size() <= 120
+        && data.dayNumber is number && data.dayNumber >= 0 && data.dayNumber <= 7
+        && data.verseRef is string && data.verseRef.size() >= 2 && data.verseRef.size() <= 80
+        && data.verseText is string && data.verseText.size() >= 2 && data.verseText.size() <= 600
+        && data.tone in ['amber', 'sage', 'stone']
+        && data.note is string && data.note.size() <= 400
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedPlan(data, shareId) {
+      return data.keys().hasAll(['shareId', 'ownerId', 'authorName', 'title', 'subtitle', 'theme', 'focus', 'estimatedMinutes', 'bibleVersion', 'weeklySummary', 'days', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['shareId', 'ownerId', 'authorName', 'title', 'subtitle', 'theme', 'focus', 'estimatedMinutes', 'bibleVersion', 'weeklySummary', 'days', 'createdAt', 'updatedAt'])
+        && isValidId(data.shareId)
+        && data.shareId == shareId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.subtitle is string && data.subtitle.size() <= 180
+        && data.theme is string && data.theme.size() >= 2 && data.theme.size() <= 120
+        && data.focus in ['devocional', 'estudio', 'grupo']
+        && data.estimatedMinutes is number && data.estimatedMinutes >= 5 && data.estimatedMinutes <= 60
+        && data.bibleVersion is string && data.bibleVersion.size() >= 2 && data.bibleVersion.size() <= 40
+        && data.weeklySummary is string && data.weeklySummary.size() >= 1 && data.weeklySummary.size() <= 800
+        && isValidGroupDays(data.days)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isOwner(uid);
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    match /members/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(uid)
+        && isOwner(uid)
+        && isValidMemberRecord(incoming(), uid)
+        && incoming().active == true
+        && incoming().role == 'member'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(uid)
+        && isValidMemberRecord(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().role == existing().role
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt']))
+          || (isVerifiedUser() && isOwner(uid) && incoming().active == existing().active && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    match /groupDevotionals/{planId} {
+      allow get: if isValidId(planId) && (isAdmin() || (isActiveMember() && existing().published == true));
+      allow list: if isAdmin() || (isActiveMember() && resource.data.published == true);
+      allow create: if isAdmin()
+        && isValidId(planId)
+        && isValidGroupDevotional(incoming(), planId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(planId)
+        && isValidGroupDevotional(incoming(), planId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'theme', 'focus', 'estimatedMinutes', 'bibleVersion', 'weeklySummary', 'published', 'days', 'authorName', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(planId);
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']);
+      allow delete: if false;
+
+      match /progress/{planId} {
+        allow get: if isValidId(userId) && isValidId(planId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin()) && resource.data.ownerId == userId;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(planId)
+          && isOwner(userId)
+          && isValidMemberProgress(incoming(), userId, planId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(planId)
+          && isOwner(userId)
+          && isValidMemberProgress(incoming(), userId, planId)
+          && incoming().planId == existing().planId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['completedCount', 'days', 'reminder', 'updatedAt']);
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(planId)
+          && isOwner(userId);
+      }
+
+      // Strictly owner-only answers to personal meditation questions (admin cannot read)
+      match /privateReflections/{planId} {
+        allow get: if isValidId(userId) && isValidId(planId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(planId)
+          && isOwner(userId)
+          && isValidPrivateReflections(incoming(), userId, planId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(planId)
+          && isOwner(userId)
+          && isValidPrivateReflections(incoming(), userId, planId)
+          && incoming().planId == existing().planId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['days', 'updatedAt']);
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(planId)
+          && isOwner(userId);
+      }
+
+      // Admin-only personal drafts (members cannot create plans here either)
+      match /plans/{planId} {
+        allow get: if isAdmin() && isValidId(userId) && isValidId(planId) && isOwner(userId);
+        allow list: if isAdmin() && isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isAdmin()
+          && isValidId(userId)
+          && isValidId(planId)
+          && isOwner(userId)
+          && isValidDevotionalPlan(incoming(), userId, planId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isAdmin()
+          && isValidId(userId)
+          && isValidId(planId)
+          && isOwner(userId)
+          && isValidDevotionalPlan(incoming(), userId, planId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['days', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['reminder', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['shareId', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'theme', 'weeklySummary', 'days', 'reminder', 'updatedAt'])
+          );
+        allow delete: if isAdmin()
+          && isValidId(userId)
+          && isValidId(planId)
+          && isOwner(userId);
+      }
+
+      match /verses/{verseId} {
+        allow get: if isValidId(userId) && isValidId(verseId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(verseId)
+          && isOwner(userId)
+          && isValidHighlightedVerse(incoming(), userId, verseId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(verseId)
+          && isOwner(userId)
+          && isValidHighlightedVerse(incoming(), userId, verseId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['tone', 'note', 'verseRef', 'verseText', 'updatedAt']);
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(verseId)
+          && isOwner(userId);
+      }
+    }
+
+    match /sharedPlans/{shareId} {
+      allow get: if isValidId(shareId);
+      allow list: if false;
+      allow create: if isAdmin()
+        && isValidId(shareId)
+        && isValidSharedPlan(incoming(), shareId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(shareId)
+        && existing().ownerId == request.auth.uid
+        && isValidSharedPlan(incoming(), shareId)
+        && incoming().shareId == existing().shareId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'theme', 'focus', 'estimatedMinutes', 'bibleVersion', 'weeklySummary', 'days', 'authorName', 'updatedAt']);
+      allow delete: if isAdmin()
+        && isValidId(shareId)
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}

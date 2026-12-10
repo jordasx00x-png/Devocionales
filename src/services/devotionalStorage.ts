@@ -1,0 +1,760 @@
+import type { User } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { SEED_PLANS } from '../data/seedPlans';
+import type {
+  DevotionalPlan,
+  GroupDevotional,
+  GroupMemberRecord,
+  HighlightedVerseItem,
+  HighlightTone,
+  MemberComplianceSummary,
+  MemberDayReflections,
+  MemberDayState,
+  MemberPlanProgress,
+  MemberPrivateReflections,
+  PlanFocus,
+  SharedPlan,
+} from '../types/devotional';
+import {
+  BLUEPRINT_LIMITS,
+  buildGroupDevotionalPayload,
+  clampText,
+  extractMemberProgressPayload,
+  extractPrivateReflectionsPayload,
+  generateSafeId,
+  normalizeDayContent,
+  normalizeQuizAnswers,
+  normalizeReflectionAnswers,
+  normalizeReminder,
+  sanitizeId,
+  sanitizePlan,
+} from '../utils/planLogic';
+
+export const LOCAL_PERSISTED_GROUP_KEY = 'senda_persisted_group_devotionals_v3';
+export const LOCAL_DELETED_PLAN_IDS_KEY = 'senda_deleted_group_devotional_ids_v1';
+const LOCAL_DEMO_GROUP_KEY = 'senda_demo_group_v2';
+const LOCAL_DEMO_PROGRESS_KEY = 'senda_demo_progress_v2';
+const LOCAL_DEMO_REFLECTIONS_KEY = 'senda_demo_reflections_v1';
+const LOCAL_CUSTOM_VERSES_KEY = 'senda_custom_verses_v1';
+
+function toMillis(val: unknown): number {
+  if (
+    val &&
+    typeof val === 'object' &&
+    'toMillis' in val &&
+    typeof (val as { toMillis: unknown }).toMillis === 'function'
+  ) {
+    return (val as { toMillis: () => number }).toMillis();
+  }
+  return 0;
+}
+
+export function getDeletedPlanIds(): Set<string> {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return new Set();
+  }
+  try {
+    const raw = localStorage.getItem(LOCAL_DELETED_PLAN_IDS_KEY);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return new Set(Array.isArray(arr) ? arr : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function recordPlanIdAsDeleted(planId: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  const safeId = sanitizeId(planId, 'plan');
+  try {
+    const current = getDeletedPlanIds();
+    current.add(safeId);
+    localStorage.setItem(LOCAL_DELETED_PLAN_IDS_KEY, JSON.stringify(Array.from(current)));
+
+    // Clean up from persisted local store immediately
+    const raw = localStorage.getItem(LOCAL_PERSISTED_GROUP_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const filtered = parsed.filter(
+          (p: { id?: string }) => p && sanitizeId(String(p.id || ''), 'plan') !== safeId
+        );
+        localStorage.setItem(LOCAL_PERSISTED_GROUP_KEY, JSON.stringify(filtered));
+      }
+    }
+  } catch {
+    // ignore quota/parsing errors
+  }
+}
+
+export function loadPersistedGroupDevotionals(): GroupDevotional[] {
+  const deletedIds = getDeletedPlanIds();
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      const raw = localStorage.getItem(LOCAL_PERSISTED_GROUP_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const valid = parsed
+            .map((p) => hydrateGroupDevotional(String(p.id || ''), p as Record<string, unknown>))
+            .filter((p) => p && p.id && !deletedIds.has(p.id));
+          if (valid.length > 0) {
+            return valid;
+          }
+        }
+      }
+    } catch {
+      // fallback to seed
+    }
+  }
+
+  // Fallback to seed plans, excluding any explicitly deleted by the admin
+  const seeded = SEED_PLANS.filter((p) => !deletedIds.has(p.id)).map((p) =>
+    buildGroupDevotionalPayload(p, 'admin_initial', 'Pastor del grupo', true)
+  );
+  savePersistedGroupDevotionals(seeded);
+  return seeded;
+}
+
+export function savePersistedGroupDevotionals(items: GroupDevotional[]): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  const deletedIds = getDeletedPlanIds();
+  try {
+    const existingMap = new Map<string, GroupDevotional>();
+    const raw = localStorage.getItem(LOCAL_PERSISTED_GROUP_KEY);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            if (item && item.id && !deletedIds.has(item.id)) {
+              existingMap.set(
+                item.id,
+                hydrateGroupDevotional(item.id, item as Record<string, unknown>)
+              );
+            }
+          }
+        }
+      } catch {
+        // ignore JSON errors
+      }
+    }
+
+    for (const item of items) {
+      if (item && item.id && !deletedIds.has(item.id)) {
+        existingMap.set(item.id, item);
+      }
+    }
+
+    const merged = Array.from(existingMap.values());
+    localStorage.setItem(LOCAL_PERSISTED_GROUP_KEY, JSON.stringify(merged));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function loadLocalDemoGroupDevotionals(): GroupDevotional[] {
+  return loadPersistedGroupDevotionals();
+}
+
+export function saveLocalDemoGroupDevotionals(items: GroupDevotional[]): void {
+  savePersistedGroupDevotionals(items);
+}
+
+export function loadLocalDemoProgress(scopeKey: string): Record<string, MemberPlanProgress> {
+  try {
+    const raw = localStorage.getItem(`${LOCAL_DEMO_PROGRESS_KEY}_${scopeKey}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, MemberPlanProgress>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveLocalDemoProgress(
+  scopeKey: string,
+  progressMap: Record<string, MemberPlanProgress>
+): void {
+  try {
+    localStorage.setItem(`${LOCAL_DEMO_PROGRESS_KEY}_${scopeKey}`, JSON.stringify(progressMap));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function loadLocalCustomVerses(scopeKey = 'local'): HighlightedVerseItem[] {
+  try {
+    const raw = localStorage.getItem(`${LOCAL_CUSTOM_VERSES_KEY}_${scopeKey}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalCustomVerses(verses: HighlightedVerseItem[], scopeKey = 'local'): void {
+  try {
+    localStorage.setItem(`${LOCAL_CUSTOM_VERSES_KEY}_${scopeKey}`, JSON.stringify(verses));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export async function checkUserAdminDoc(uid: string): Promise<boolean> {
+  try {
+    const snap = await getDoc(doc(db, 'admins', sanitizeId(uid, 'user')));
+    return snap.exists();
+  } catch {
+    return false;
+  }
+}
+
+export async function ensureUserProfileAndMembership(
+  user: User,
+  isAdmin: boolean
+): Promise<{ active: boolean }> {
+  const userPath = `users/${user.uid}`;
+  const displayName = clampText(user.displayName || user.email?.split('@')[0], 80, 'Miembro');
+  const email = clampText(user.email, 120, 'miembro@senda.app');
+
+  try {
+    const userRef = doc(db, 'users', user.uid);
+    const userSnap = await getDoc(userRef);
+    if (!userSnap.exists()) {
+      await setDoc(userRef, {
+        uid: user.uid,
+        displayName,
+        email,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(userRef, {
+        displayName,
+        email,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, userPath);
+  }
+
+  if (isAdmin) {
+    return { active: true };
+  }
+
+  const memberPath = `members/${user.uid}`;
+  try {
+    const memberRef = doc(db, 'members', user.uid);
+    const memberSnap = await getDoc(memberRef);
+    if (!memberSnap.exists()) {
+      await setDoc(memberRef, {
+        uid: user.uid,
+        displayName,
+        active: true,
+        role: 'member',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return { active: true };
+    }
+    const existing = memberSnap.data();
+    if (existing.displayName !== displayName) {
+      await updateDoc(memberRef, {
+        displayName,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return { active: Boolean(existing.active) };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, memberPath);
+  }
+}
+
+function hydrateGroupDevotional(id: string, data: Record<string, unknown>): GroupDevotional {
+  const createdMs = toMillis(data.createdAt);
+  const updatedMs = toMillis(data.updatedAt);
+  const focus: PlanFocus =
+    data.focus === 'estudio' || data.focus === 'grupo' || data.focus === 'devocional'
+      ? data.focus
+      : 'devocional';
+  const rawMinutes = Number(data.estimatedMinutes);
+  const estimatedMinutes = Number.isFinite(rawMinutes)
+    ? Math.min(60, Math.max(5, Math.round(rawMinutes)))
+    : 10;
+  const rawDays = Array.isArray(data.days) ? data.days.slice(0, 7) : [];
+
+  return {
+    id: sanitizeId(id, 'plan'),
+    ownerId: sanitizeId(String(data.ownerId || 'admin'), 'admin'),
+    authorName: clampText(data.authorName, 80, 'Administrador'),
+    title: clampText(data.title, BLUEPRINT_LIMITS.titleMax, 'Devocional semanal'),
+    subtitle: clampText(data.subtitle, BLUEPRINT_LIMITS.subtitleMax, ''),
+    theme: clampText(data.theme, BLUEPRINT_LIMITS.themeMax, 'Fe y palabra'),
+    focus,
+    estimatedMinutes,
+    bibleVersion: clampText(data.bibleVersion, BLUEPRINT_LIMITS.bibleVersionMax, 'Reina-Valera 1960'),
+    weeklySummary: clampText(data.weeklySummary, BLUEPRINT_LIMITS.weeklySummaryMax, ''),
+    published: Boolean(data.published),
+    days: rawDays.map((d, idx) => normalizeDayContent((d || {}) as Record<string, unknown>, idx)),
+    createdAtIso: createdMs ? new Date(createdMs).toISOString() : undefined,
+    updatedAtIso: updatedMs ? new Date(updatedMs).toISOString() : undefined,
+  };
+}
+
+export async function fetchGroupDevotionals(
+  isAdmin: boolean,
+  adminUser?: User | null
+): Promise<GroupDevotional[]> {
+  const path = 'groupDevotionals';
+  const deletedIds = getDeletedPlanIds();
+  try {
+    const q = isAdmin
+      ? query(collection(db, path), limit(50))
+      : query(collection(db, path), where('published', '==', true), limit(50));
+    const snap = await getDocs(q);
+    const rows = snap.docs
+      .filter((d) => !deletedIds.has(d.id))
+      .map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        return {
+          updatedMs: toMillis(data.updatedAt) || toMillis(data.createdAt),
+          item: hydrateGroupDevotional(d.id, data),
+        };
+      });
+    rows.sort((a, b) => b.updatedMs - a.updatedMs);
+    const firestorePlans = rows.map((r) => r.item);
+
+    if (firestorePlans.length > 0) {
+      savePersistedGroupDevotionals(firestorePlans);
+      // Merge with any locally created plans that haven't been deleted
+      const cached = loadPersistedGroupDevotionals();
+      const planMap = new Map<string, GroupDevotional>();
+      for (const p of firestorePlans) {
+        if (!deletedIds.has(p.id)) planMap.set(p.id, p);
+      }
+      for (const p of cached) {
+        if (!planMap.has(p.id) && !deletedIds.has(p.id)) {
+          // If admin is active, background auto-sync local plan up to Firestore
+          if (isAdmin && adminUser) {
+            void saveGroupDevotional(adminUser, p, p.published).catch((err) =>
+              console.warn('Auto-sync local plan to cloud failed:', err)
+            );
+          }
+          planMap.set(p.id, p);
+        }
+      }
+      return Array.from(planMap.values());
+    }
+
+    // If Firestore has 0 documents (e.g. initial setup)
+    const cached = loadPersistedGroupDevotionals();
+    if (cached.length > 0) {
+      // If admin is logged in and Firestore is empty, auto-seed to Firestore
+      if (isAdmin && adminUser) {
+        for (const plan of cached) {
+          void saveGroupDevotional(adminUser, plan, plan.published).catch((err) =>
+            console.warn('Auto-seed plan to cloud failed:', err)
+          );
+        }
+      }
+      return isAdmin ? cached : cached.filter((p) => p.published);
+    }
+
+    return [];
+  } catch (error) {
+    console.warn('Firestore fetchGroupDevotionals failed, gracefully using local cache:', error);
+    const cached = loadPersistedGroupDevotionals();
+    return isAdmin ? cached : cached.filter((p) => p.published);
+  }
+}
+
+export async function saveGroupDevotional(
+  adminUser: User,
+  plan: DevotionalPlan,
+  published: boolean
+): Promise<GroupDevotional> {
+  const authorName = clampText(
+    adminUser.displayName || adminUser.email?.split('@')[0],
+    80,
+    'Administrador'
+  );
+  const payload = buildGroupDevotionalPayload(plan, adminUser.uid, authorName, published);
+  // Guarantee instant local persistence
+  savePersistedGroupDevotionals([payload]);
+
+  const path = `groupDevotionals/${payload.id}`;
+  const docRef = doc(db, 'groupDevotionals', payload.id);
+
+  try {
+    const existing = await getDoc(docRef);
+    if (!existing.exists()) {
+      await setDoc(docRef, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(docRef, {
+        title: payload.title,
+        subtitle: payload.subtitle,
+        theme: payload.theme,
+        focus: payload.focus,
+        estimatedMinutes: payload.estimatedMinutes,
+        bibleVersion: payload.bibleVersion,
+        weeklySummary: payload.weeklySummary,
+        published: payload.published,
+        days: payload.days,
+        authorName: payload.authorName,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return {
+      ...payload,
+      updatedAtIso: new Date().toISOString(),
+    };
+  } catch (error) {
+    console.error('Firestore saveGroupDevotional error, plan safely preserved in local storage:', error);
+    return {
+      ...payload,
+      updatedAtIso: new Date().toISOString(),
+    };
+  }
+}
+
+export async function deleteGroupDevotional(planId: string): Promise<void> {
+  const safeId = sanitizeId(planId, 'plan');
+  recordPlanIdAsDeleted(safeId);
+  const path = `groupDevotionals/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'groupDevotionals', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+function hydrateMemberProgress(
+  planId: string,
+  userId: string,
+  data: Record<string, unknown>
+): MemberPlanProgress {
+  const createdMs = toMillis(data.createdAt);
+  const updatedMs = toMillis(data.updatedAt);
+  const rawDays = Array.isArray(data.days) ? data.days.slice(0, 7) : [];
+  const days = rawDays.map((item, idx) => {
+    const rec = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+    const tone: HighlightTone =
+      rec.highlightTone === 'amber' || rec.highlightTone === 'sage' || rec.highlightTone === 'stone'
+        ? rec.highlightTone
+        : 'amber';
+    return {
+      dayNumber: Math.min(7, Math.max(1, Number(rec.dayNumber) || idx + 1)),
+      completed: Boolean(rec.completed),
+      highlighted: Boolean(rec.highlighted),
+      highlightTone: tone,
+      personalNote: clampText(rec.personalNote, BLUEPRINT_LIMITS.personalNoteMax, ''),
+      quizAnswers: normalizeQuizAnswers(rec.quizAnswers),
+    };
+  });
+
+  return {
+    planId: sanitizeId(String(data.planId || planId), 'plan'),
+    ownerId: sanitizeId(String(data.ownerId || userId), 'user'),
+    completedCount: Math.min(7, Math.max(0, Number(data.completedCount) || 0)),
+    days,
+    reminder: normalizeReminder(
+      data.reminder && typeof data.reminder === 'object'
+        ? (data.reminder as Partial<MemberPlanProgress['reminder']>)
+        : undefined
+    ),
+    createdAtIso: createdMs ? new Date(createdMs).toISOString() : undefined,
+    updatedAtIso: updatedMs ? new Date(updatedMs).toISOString() : undefined,
+  };
+}
+
+function hydrateMemberPrivateReflections(
+  planId: string,
+  userId: string,
+  data: Record<string, unknown>
+): MemberPrivateReflections {
+  const createdMs = toMillis(data.createdAt);
+  const updatedMs = toMillis(data.updatedAt);
+  const rawDays = Array.isArray(data.days) ? data.days.slice(0, 7) : [];
+  const days: MemberDayReflections[] = rawDays.map((item, idx) => {
+    const rec = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+    return {
+      dayNumber: Math.min(7, Math.max(1, Number(rec.dayNumber) || idx + 1)),
+      answers: normalizeReflectionAnswers(rec.answers),
+    };
+  });
+
+  return {
+    planId: sanitizeId(String(data.planId || planId), 'plan'),
+    ownerId: sanitizeId(String(data.ownerId || userId), 'user'),
+    days,
+    createdAtIso: createdMs ? new Date(createdMs).toISOString() : undefined,
+    updatedAtIso: updatedMs ? new Date(updatedMs).toISOString() : undefined,
+  };
+}
+
+export async function fetchMemberPrivateReflectionsMap(
+  userId: string
+): Promise<Record<string, MemberPrivateReflections>> {
+  const path = `users/${userId}/privateReflections`;
+  try {
+    const q = query(collection(db, path), where('ownerId', '==', userId), limit(50));
+    const snap = await getDocs(q);
+    const map: Record<string, MemberPrivateReflections> = {};
+    for (const d of snap.docs) {
+      const refItem = hydrateMemberPrivateReflections(d.id, userId, d.data() as Record<string, unknown>);
+      map[refItem.planId] = refItem;
+    }
+    return map;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveMemberPrivateReflections(
+  userId: string,
+  plan: DevotionalPlan
+): Promise<MemberPrivateReflections> {
+  const safePlan = sanitizePlan(plan, plan.ownerId, plan.id);
+  const payload = extractPrivateReflectionsPayload(safePlan, userId);
+  const path = `users/${userId}/privateReflections/${payload.planId}`;
+  const docRef = doc(db, 'users', userId, 'privateReflections', payload.planId);
+
+  try {
+    const existing = await getDoc(docRef);
+    if (!existing.exists()) {
+      await setDoc(docRef, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(docRef, {
+        days: payload.days,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return {
+      ...payload,
+      updatedAtIso: new Date().toISOString(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchMemberProgressMap(
+  userId: string
+): Promise<Record<string, MemberPlanProgress>> {
+  const path = `users/${userId}/progress`;
+  try {
+    const q = query(collection(db, path), where('ownerId', '==', userId), limit(50));
+    const snap = await getDocs(q);
+    const map: Record<string, MemberPlanProgress> = {};
+    for (const d of snap.docs) {
+      const progress = hydrateMemberProgress(d.id, userId, d.data() as Record<string, unknown>);
+      map[progress.planId] = progress;
+    }
+    return map;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveMemberProgress(
+  userId: string,
+  plan: DevotionalPlan
+): Promise<MemberPlanProgress> {
+  const safePlan = sanitizePlan(plan, plan.ownerId, plan.id);
+  const payload = extractMemberProgressPayload(safePlan, userId);
+  const path = `users/${userId}/progress/${payload.planId}`;
+  const docRef = doc(db, 'users', userId, 'progress', payload.planId);
+
+  try {
+    const existing = await getDoc(docRef);
+    if (!existing.exists()) {
+      await setDoc(docRef, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(docRef, {
+        completedCount: payload.completedCount,
+        days: payload.days,
+        reminder: payload.reminder,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return {
+      ...payload,
+      updatedAtIso: new Date().toISOString(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchGroupMembers(): Promise<GroupMemberRecord[]> {
+  const path = 'members';
+  try {
+    const q = query(collection(db, path), limit(100));
+    const snap = await getDocs(q);
+    const rows = snap.docs.map((d) => {
+      const data = d.data();
+      const createdMs = toMillis(data.createdAt);
+      const updatedMs = toMillis(data.updatedAt);
+      return {
+        createdMs,
+        member: {
+          uid: sanitizeId(String(data.uid || d.id), 'member'),
+          displayName: clampText(data.displayName, 80, 'Miembro'),
+          active: Boolean(data.active),
+          role: 'member' as const,
+          joinedAtIso: createdMs ? new Date(createdMs).toISOString() : undefined,
+          updatedAtIso: updatedMs ? new Date(updatedMs).toISOString() : undefined,
+        },
+      };
+    });
+    rows.sort((a, b) => b.createdMs - a.createdMs);
+    return rows.map((r) => r.member);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function toggleMemberActive(memberUid: string, active: boolean): Promise<void> {
+  const safeUid = sanitizeId(memberUid, 'member');
+  const path = `members/${safeUid}`;
+  try {
+    await updateDoc(doc(db, 'members', safeUid), {
+      active: Boolean(active),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function fetchMembersComplianceForAdmin(
+  members: GroupMemberRecord[]
+): Promise<MemberComplianceSummary[]> {
+  const results = await Promise.all(
+    members.slice(0, 50).map(async (member) => {
+      try {
+        const progressByPlanId = await fetchMemberProgressMap(member.uid);
+        return { member, progressByPlanId };
+      } catch {
+        return { member, progressByPlanId: {} };
+      }
+    })
+  );
+  return results;
+}
+
+export async function fetchUserCustomVerses(userId: string): Promise<HighlightedVerseItem[]> {
+  const path = `users/${userId}/verses`;
+  try {
+    const q = query(collection(db, path), where('ownerId', '==', userId), limit(50));
+    const snap = await getDocs(q);
+    const rows = snap.docs.map((d) => {
+      const data = d.data();
+      const updatedMs = toMillis(data.updatedAt);
+      return {
+        updatedMs,
+        verse: {
+          id: d.id,
+          ownerId: String(data.ownerId || userId),
+          planId: String(data.planId || ''),
+          planTitle: String(data.planTitle || 'Versículo personal'),
+          dayNumber: Number(data.dayNumber || 0),
+          verseRef: String(data.verseRef || ''),
+          verseText: String(data.verseText || ''),
+          tone: (data.tone as HighlightTone) || 'amber',
+          note: String(data.note || ''),
+          createdAtIso: updatedMs ? new Date(updatedMs).toISOString() : undefined,
+        },
+      };
+    });
+    rows.sort((a, b) => b.updatedMs - a.updatedMs);
+    return rows.map((r) => r.verse);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveCustomVerseToFirestore(
+  userId: string,
+  verse: Omit<HighlightedVerseItem, 'ownerId'>
+): Promise<HighlightedVerseItem> {
+  const id = sanitizeId(verse.id || generateSafeId('verse'), 'verse');
+  const path = `users/${userId}/verses/${id}`;
+  const docRef = doc(db, 'users', userId, 'verses', id);
+
+  const payload = {
+    id,
+    ownerId: userId,
+    planId: clampText(verse.planId, BLUEPRINT_LIMITS.idMax, ''),
+    planTitle: clampText(verse.planTitle, BLUEPRINT_LIMITS.titleMax, 'Versículo personal'),
+    dayNumber: Math.min(7, Math.max(0, Number(verse.dayNumber) || 0)),
+    verseRef: clampText(verse.verseRef, BLUEPRINT_LIMITS.verseRefMax, 'Salmos 119:105'),
+    verseText: clampText(verse.verseText, BLUEPRINT_LIMITS.verseTextMax, ''),
+    tone: verse.tone,
+    note: clampText(verse.note, BLUEPRINT_LIMITS.verseNoteMax, ''),
+  };
+
+  try {
+    await setDoc(docRef, {
+      ...payload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return payload;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteCustomVerseFromFirestore(
+  userId: string,
+  verseId: string
+): Promise<void> {
+  const safeId = sanitizeId(verseId);
+  const path = `users/${userId}/verses/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', userId, 'verses', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchSharedPlanById(shareId: string): Promise<SharedPlan | null> {
+  const safeId = sanitizeId(shareId, 'share');
+  const path = `sharedPlans/${safeId}`;
+  try {
+    const snap = await getDoc(doc(db, 'sharedPlans', safeId));
+    if (!snap.exists()) return null;
+    return snap.data() as SharedPlan;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}

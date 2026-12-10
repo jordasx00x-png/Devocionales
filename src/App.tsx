@@ -1,0 +1,1039 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import { Bell, X } from 'lucide-react';
+import { auth, googleProvider } from './lib/firebase';
+import type {
+  AppTab,
+  DevotionalDay,
+  DevotionalPlan,
+  GeneratePlanInput,
+  GroupDevotional,
+  HighlightedVerseItem,
+  HighlightTone,
+  MemberComplianceSummary,
+  MemberPlanProgress,
+  MemberPrivateReflections,
+  ReminderConfig,
+  UserRole,
+} from './types/devotional';
+import {
+  checkUserAdminDoc,
+  deleteCustomVerseFromFirestore,
+  deleteGroupDevotional,
+  ensureUserProfileAndMembership,
+  fetchGroupDevotionals,
+  fetchGroupMembers,
+  fetchMemberPrivateReflectionsMap,
+  fetchMemberProgressMap,
+  fetchMembersComplianceForAdmin,
+  fetchUserCustomVerses,
+  loadLocalCustomVerses,
+  loadLocalDemoGroupDevotionals,
+  loadLocalDemoProgress,
+  loadPersistedGroupDevotionals,
+  recordPlanIdAsDeleted,
+  saveCustomVerseToFirestore,
+  saveGroupDevotional,
+  saveLocalCustomVerses,
+  saveLocalDemoGroupDevotionals,
+  saveLocalDemoProgress,
+  saveMemberPrivateReflections,
+  saveMemberProgress,
+  savePersistedGroupDevotionals,
+  toggleMemberActive,
+} from './services/devotionalStorage';
+import {
+  buildGroupDevotionalPayload,
+  extractMemberProgressPayload,
+  extractPlanHighlightedVerses,
+  extractPrivateReflectionsPayload,
+  generateSafeId,
+  getNextPendingDay,
+  getReminderMinuteKey,
+  isAdminEmail,
+  mergeGroupDevotionalWithProgress,
+  normalizeDayContent,
+  sanitizePlan,
+  shouldTriggerReminder,
+} from './utils/planLogic';
+import {
+  dispatchDevotionalPushNotification,
+  getNotificationPermission,
+  registerReminderServiceWorker,
+  requestPushPermission,
+  type PushPermissionState,
+} from './utils/notifications';
+import { TopNav } from './components/TopNav';
+import { AuthGate } from './components/AuthGate';
+import { PlanCreator } from './components/PlanCreator';
+import { PlanReader } from './components/PlanReader';
+import { PlanLibrary } from './components/PlanLibrary';
+import { GroupMembersView } from './components/GroupMembersView';
+import { HighlightedVersesView } from './components/HighlightedVersesView';
+import { RemindersCenter } from './components/RemindersCenter';
+import { clearQuizAnswers } from './components/ComprehensionQuiz';
+
+function detectLocalhostDemoRole(): UserRole | null {
+  if (typeof window === 'undefined') return null;
+  const host = window.location.hostname;
+  if (host !== 'localhost' && host !== '127.0.0.1') return null;
+  const demo = new URLSearchParams(window.location.search).get('demo');
+  if (demo === 'admin' || demo === 'member') return demo;
+  return null;
+}
+
+export default function App() {
+  const demoRole = useMemo(() => detectLocalhostDemoRole(), []);
+
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(() => Boolean(demoRole));
+  const [isAdmin, setIsAdmin] = useState<boolean>(() => demoRole === 'admin');
+  const [memberPaused, setMemberPaused] = useState(false);
+  const [isLoadingData, setIsLoadingData] = useState(false);
+
+  const [groupDevotionals, setGroupDevotionals] = useState<GroupDevotional[]>(() =>
+    loadPersistedGroupDevotionals()
+  );
+  const [memberProgressMap, setMemberProgressMap] = useState<Record<string, MemberPlanProgress>>(
+    () => (demoRole ? loadLocalDemoProgress(demoRole) : {})
+  );
+  const [memberPrivateReflectionsMap, setMemberPrivateReflectionsMap] = useState<
+    Record<string, MemberPrivateReflections>
+  >({});
+  const [customVerses, setCustomVerses] = useState<HighlightedVerseItem[]>(() =>
+    demoRole ? loadLocalCustomVerses(demoRole) : []
+  );
+  const [memberSummaries, setMemberSummaries] = useState<MemberComplianceSummary[]>([]);
+  const [isLoadingMembers, setIsLoadingMembers] = useState(false);
+
+  const [activePlanId, setActivePlanId] = useState<string | null>(() => {
+    const loaded = loadPersistedGroupDevotionals();
+    return loaded[0]?.id ?? null;
+  });
+  const [selectedDayNumber, setSelectedDayNumber] = useState<number>(1);
+
+  const [activeTab, setActiveTab] = useState<AppTab>(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('view') === 'reader') return 'reader';
+    if (demoRole === 'admin') return 'create';
+    return 'library';
+  });
+
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [generationStage, setGenerationStage] = useState<string | null>(null);
+  const [generateError, setGenerateError] = useState<string | null>(null);
+  const [isTogglingPublish, setIsTogglingPublish] = useState(false);
+  const [isRefiningDay, setIsRefiningDay] = useState(false);
+
+  const [permissionState, setPermissionState] = useState<PushPermissionState>(() =>
+    getNotificationPermission()
+  );
+  const [lastNotificationPreview, setLastNotificationPreview] = useState<{
+    title: string;
+    body: string;
+  } | null>(null);
+  const [bannerToast, setBannerToast] = useState<string | null>(null);
+
+  const firedReminderKeysRef = useRef<Set<string>>(new Set());
+  const progressSaveTimerRef = useRef<number | null>(null);
+  const contentSaveTimerRef = useRef<number | null>(null);
+
+  const isAuthenticated = Boolean(user) || Boolean(demoRole);
+  const userScopeId = user?.uid || (demoRole ? `demo_${demoRole}` : 'anon');
+
+  const showToast = useCallback((msg: string) => {
+    setBannerToast(msg);
+    setTimeout(() => {
+      setBannerToast((curr) => (curr === msg ? null : curr));
+    }, 4500);
+  }, []);
+
+  // Service worker registration for daily push reminders
+  useEffect(() => {
+    registerReminderServiceWorker();
+    if ('serviceWorker' in navigator) {
+      const handler = (event: MessageEvent) => {
+        if (event.data?.type === 'NOTIFICATION_CLICKED' && event.data.planId) {
+          setActivePlanId(event.data.planId);
+          setActiveTab('reader');
+        }
+      };
+      navigator.serviceWorker.addEventListener('message', handler);
+      return () => navigator.serviceWorker.removeEventListener('message', handler);
+    }
+  }, []);
+
+  const refreshMembersOverview = useCallback(async () => {
+    if (!user || !isAdmin) return;
+    setIsLoadingMembers(true);
+    try {
+      const members = await fetchGroupMembers();
+      const summaries = await fetchMembersComplianceForAdmin(members);
+      setMemberSummaries(summaries);
+    } catch (err) {
+      console.error('Error loading members overview:', err);
+    } finally {
+      setIsLoadingMembers(false);
+    }
+  }, [user, isAdmin]);
+
+  // Firebase Auth subscription & isolated role-based cloud load
+  useEffect(() => {
+    if (demoRole) return;
+
+    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      if (!nextUser) {
+        setIsAdmin(false);
+        setMemberPaused(false);
+        // Retain persisted devotionals so created plans never disappear when unauthenticated
+        const cached = loadPersistedGroupDevotionals();
+        setGroupDevotionals(cached.filter((p) => p.published));
+        setMemberProgressMap({});
+        setCustomVerses([]);
+        setMemberSummaries([]);
+        setActivePlanId((curr) => curr || cached[0]?.id || null);
+        setAuthReady(true);
+        return;
+      }
+
+      setIsLoadingData(true);
+      try {
+        const emailAdmin = isAdminEmail(nextUser.email);
+        const docAdmin = emailAdmin ? true : await checkUserAdminDoc(nextUser.uid);
+        const adminFlag = emailAdmin || docAdmin;
+        setIsAdmin(adminFlag);
+
+        const membership = await ensureUserProfileAndMembership(nextUser, adminFlag);
+        if (!adminFlag && !membership.active) {
+          setMemberPaused(true);
+          const cached = loadPersistedGroupDevotionals();
+          setGroupDevotionals(cached.filter((p) => p.published));
+          setMemberProgressMap({});
+          setCustomVerses([]);
+          setAuthReady(true);
+          return;
+        }
+
+        setMemberPaused(false);
+        const [devotionals, myProgress, myReflections, myVerses] = await Promise.all([
+          fetchGroupDevotionals(adminFlag, nextUser),
+          fetchMemberProgressMap(nextUser.uid),
+          fetchMemberPrivateReflectionsMap(nextUser.uid),
+          fetchUserCustomVerses(nextUser.uid),
+        ]);
+
+        if (devotionals && devotionals.length > 0) {
+          setGroupDevotionals(devotionals);
+          savePersistedGroupDevotionals(devotionals);
+          setActivePlanId((curr) => curr || devotionals[0]?.id || null);
+        } else {
+          const cached = loadPersistedGroupDevotionals();
+          const visible = adminFlag ? cached : cached.filter((p) => p.published);
+          setGroupDevotionals(visible);
+          setActivePlanId((curr) => curr || visible[0]?.id || null);
+        }
+
+        setMemberProgressMap(myProgress);
+        setMemberPrivateReflectionsMap(myReflections);
+        setCustomVerses(myVerses);
+
+        setActiveTab((curr) => {
+          if (adminFlag) {
+            return curr === 'verses' ? 'library' : curr;
+          }
+          if (curr === 'create' || curr === 'members') {
+            return 'library';
+          }
+          return curr;
+        });
+
+        if (adminFlag) {
+          const members = await fetchGroupMembers();
+          const summaries = await fetchMembersComplianceForAdmin(members);
+          setMemberSummaries(summaries);
+        }
+      } catch (err) {
+        console.error('Error loading user session data:', err);
+        showToast('No se pudieron sincronizar todos los datos de la nube. Usando copia local.');
+      } finally {
+        setAuthReady(true);
+        setIsLoadingData(false);
+      }
+    });
+
+    return unsubscribe;
+  }, [demoRole, showToast]);
+
+  // Continuously guarantee that created devotionals are preserved in local storage
+  useEffect(() => {
+    if (groupDevotionals.length > 0) {
+      savePersistedGroupDevotionals(groupDevotionals);
+    }
+  }, [groupDevotionals]);
+
+  useEffect(() => {
+    if (!demoRole) return;
+    saveLocalDemoProgress(demoRole, memberProgressMap);
+  }, [demoRole, memberProgressMap]);
+
+  useEffect(() => {
+    if (!demoRole) return;
+    saveLocalCustomVerses(customVerses, demoRole);
+  }, [demoRole, customVerses]);
+
+  // Enforce strict client route isolation
+  const safeTab: AppTab = useMemo(() => {
+    if (!isAdmin && (activeTab === 'create' || activeTab === 'members')) {
+      return 'library';
+    }
+    if (isAdmin && activeTab === 'verses') {
+      return 'library';
+    }
+    return activeTab;
+  }, [isAdmin, activeTab]);
+
+  // Merge group devotionals with ONLY this authenticated user's isolated progress
+  const mergedPlans = useMemo(() => {
+    const visible = groupDevotionals.filter((gd) => isAdmin || gd.published);
+    return visible.map((gd) =>
+      mergeGroupDevotionalWithProgress(
+        gd,
+        memberProgressMap[gd.id],
+        memberPrivateReflectionsMap[gd.id]
+      )
+    );
+  }, [groupDevotionals, memberProgressMap, memberPrivateReflectionsMap, isAdmin]);
+
+  const activePlan = useMemo(
+    () => mergedPlans.find((p) => p.id === activePlanId) || mergedPlans[0] || null,
+    [mergedPlans, activePlanId]
+  );
+
+  const allHighlightedVerses = useMemo(() => {
+    const fromPlans = extractPlanHighlightedVerses(mergedPlans);
+    return [...customVerses, ...fromPlans];
+  }, [customVerses, mergedPlans]);
+
+  // Active daily reminder scheduler
+  useEffect(() => {
+    if (!isAuthenticated || memberPaused) return;
+    const checkReminders = async () => {
+      const now = new Date();
+      for (const plan of mergedPlans) {
+        if (shouldTriggerReminder(plan, now, firedReminderKeysRef.current)) {
+          firedReminderKeysRef.current.add(getReminderMinuteKey(plan.id, now));
+          const nextDay = getNextPendingDay(plan);
+          const title = `Senda · ${plan.title}`;
+          const body = `${plan.reminder.customMessage} (${nextDay.keyVerseRef})`;
+          setLastNotificationPreview({ title, body });
+          showToast(`${title}: ${body}`);
+          await dispatchDevotionalPushNotification({
+            title,
+            body,
+            planId: plan.id,
+          });
+        }
+      }
+    };
+
+    const timer = window.setInterval(checkReminders, 15000);
+    return () => window.clearInterval(timer);
+  }, [isAuthenticated, memberPaused, mergedPlans, showToast]);
+
+  const handleSignIn = async () => {
+    try {
+      await signInWithPopup(auth, googleProvider);
+      showToast('Sesión iniciada correctamente.');
+    } catch (err: unknown) {
+      const code =
+        err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
+      if (code === 'auth/popup-blocked') {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch {
+          // fall through to message
+        }
+      }
+      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+        console.error('Auth sign-in error:', code || err);
+        showToast('No se pudo completar el inicio de sesión.');
+      }
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (demoRole) {
+      window.location.href = '/';
+      return;
+    }
+    await signOut(auth);
+    showToast('Sesión cerrada.');
+  };
+
+  const postJsonSafe = async <T,>(url: string, body: unknown): Promise<T> => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) {
+        await new Promise((r) => setTimeout(r, 1200));
+      }
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const raw = await res.text();
+      let parsed: (T & { error?: string }) | null = null;
+      try {
+        parsed = raw ? (JSON.parse(raw) as T & { error?: string }) : null;
+      } catch {
+        parsed = null;
+      }
+
+      if (parsed && typeof parsed === 'object') {
+        if ('error' in parsed && parsed.error) {
+          throw new Error(parsed.error);
+        }
+        if (res.ok) {
+          return parsed;
+        }
+      }
+
+      if (attempt === 0 && (!parsed || res.status >= 502)) {
+        continue;
+      }
+
+      throw new Error(
+        res.ok
+          ? 'La respuesta del servidor llegó incompleta. Intenta generar el devocional nuevamente.'
+          : 'No pudimos completar la solicitud en el servidor. Intenta de nuevo en unos segundos.'
+      );
+    }
+    throw new Error('No pudimos completar la solicitud en el servidor. Intenta de nuevo en unos segundos.');
+  };
+
+  // --- Admin-only actions ---
+  const handleGeneratePlan = async (
+    input: GeneratePlanInput & { publishImmediately: boolean }
+  ) => {
+    if (!isAdmin) return;
+    setIsGenerating(true);
+    setGenerationStage('Redactando devocional de 7 días...');
+    setGenerateError(null);
+    try {
+      const data = await postJsonSafe<{
+        plan: {
+          title: string;
+          subtitle: string;
+          theme: string;
+          focus: DevotionalPlan['focus'];
+          estimatedMinutes: number;
+          bibleVersion: string;
+          weeklySummary: string;
+          days: Array<Partial<DevotionalDay>>;
+        };
+      }>('/api/plans/generate', {
+        theme: input.theme,
+        focus: input.focus,
+        estimatedMinutes: input.estimatedMinutes,
+        bibleVersion: input.bibleVersion,
+        extraNotes: input.extraNotes,
+      });
+
+      const generated = data.plan;
+      if (!generated || !Array.isArray(generated.days) || generated.days.length === 0) {
+        throw new Error('No se pudo estructurar el devocional semanal.');
+      }
+
+      const newId = generateSafeId('plan');
+      const adminUid = user?.uid || 'admin_demo';
+      const authorName =
+        user?.displayName || user?.email?.split('@')[0] || 'Administrador';
+      const draftPlan = sanitizePlan(
+        {
+          ...generated,
+          id: newId,
+          published: input.publishImmediately,
+          days: generated.days as DevotionalDay[],
+        },
+        adminUid,
+        newId
+      );
+
+      let savedDevotional: GroupDevotional;
+      if (user) {
+        savedDevotional = await saveGroupDevotional(
+          user,
+          draftPlan,
+          input.publishImmediately
+        );
+      } else {
+        savedDevotional = buildGroupDevotionalPayload(
+          draftPlan,
+          adminUid,
+          authorName,
+          input.publishImmediately
+        );
+        savePersistedGroupDevotionals([savedDevotional]);
+      }
+
+      setGroupDevotionals((prev) => {
+        const next = [savedDevotional, ...prev.filter((p) => p.id !== savedDevotional.id)];
+        savePersistedGroupDevotionals(next);
+        return next;
+      });
+      setActivePlanId(savedDevotional.id);
+      setSelectedDayNumber(1);
+      setActiveTab('reader');
+      showToast(
+        input.publishImmediately
+          ? 'Devocional creado y publicado para todo el grupo.'
+          : 'Devocional guardado permanentemente como borrador.'
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'No pudimos generar el devocional en este momento. Intenta nuevamente.';
+      setGenerateError(msg);
+    } finally {
+      setIsGenerating(false);
+      setGenerationStage(null);
+    }
+  };
+
+  const handleTogglePublished = async (plan: DevotionalPlan) => {
+    if (!isAdmin) return;
+    const nextPublished = !plan.published;
+    setIsTogglingPublish(true);
+    try {
+      const updatedPlan = { ...plan, published: nextPublished };
+      if (user) {
+        const saved = await saveGroupDevotional(user, updatedPlan, nextPublished);
+        setGroupDevotionals((prev) =>
+          prev.map((d) => (d.id === saved.id ? saved : d))
+        );
+      } else {
+        setGroupDevotionals((prev) =>
+          prev.map((d) =>
+            d.id === plan.id ? { ...d, published: nextPublished } : d
+          )
+        );
+      }
+      showToast(
+        nextPublished
+          ? 'Devocional publicado: ya es visible para los miembros del grupo.'
+          : 'Devocional ocultado: pasó a borrador privado.'
+      );
+    } catch (err) {
+      console.error('Error toggling publish status:', err);
+      showToast('No se pudo actualizar el estado de publicación.');
+    } finally {
+      setIsTogglingPublish(false);
+    }
+  };
+
+  const handleUpdateDayContent = (
+    dayNumber: number,
+    patch: Partial<DevotionalDay>
+  ) => {
+    if (!isAdmin || !activePlan) return;
+    const planId = activePlan.id;
+
+    setGroupDevotionals((prev) => {
+      const target = prev.find((g) => g.id === planId);
+      if (!target) return prev;
+      const updatedDays = target.days.map((d, idx) =>
+        d.dayNumber === dayNumber ? normalizeDayContent({ ...d, ...patch }, idx) : d
+      );
+      const updatedDevotional: GroupDevotional = {
+        ...target,
+        days: updatedDays,
+      };
+
+      if (user) {
+        if (contentSaveTimerRef.current) {
+          window.clearTimeout(contentSaveTimerRef.current);
+        }
+        const mergedSnapshot = mergeGroupDevotionalWithProgress(
+          updatedDevotional,
+          memberProgressMap[planId]
+        );
+        contentSaveTimerRef.current = window.setTimeout(() => {
+          void saveGroupDevotional(user, mergedSnapshot, updatedDevotional.published).catch(
+            (err) => console.error('Error saving devotional content:', err)
+          );
+        }, 1100);
+      }
+
+      return prev.map((d) => (d.id === planId ? updatedDevotional : d));
+    });
+  };
+
+  const handleRefineDayWithAI = async (day: DevotionalDay, instruction: string) => {
+    if (!isAdmin || !activePlan) return;
+    setIsRefiningDay(true);
+    try {
+      const data = await postJsonSafe<{ day?: Partial<DevotionalDay> }>(
+        '/api/plans/refine-day',
+        {
+          planTitle: activePlan.title,
+          theme: activePlan.theme,
+          bibleVersion: activePlan.bibleVersion,
+          day,
+          instruction,
+        }
+      );
+      if (!data.day) {
+        showToast('No pudimos adaptar este día.');
+        return;
+      }
+
+      const target = groupDevotionals.find((g) => g.id === activePlan.id);
+      if (!target) return;
+
+      const updatedDays = target.days.map((d, idx) =>
+        d.dayNumber === day.dayNumber
+          ? normalizeDayContent(
+              {
+                ...d,
+                title: data.day?.title ?? d.title,
+                passageRef: data.day?.passageRef ?? d.passageRef,
+                keyVerseRef: data.day?.keyVerseRef ?? d.keyVerseRef,
+                keyVerseText: data.day?.keyVerseText ?? d.keyVerseText,
+                passageContext: data.day?.passageContext ?? d.passageContext,
+                crossReferences: data.day?.crossReferences ?? d.crossReferences,
+                reflection: data.day?.reflection ?? d.reflection,
+                questions: data.day?.questions ?? d.questions,
+                comprehensionQuiz: data.day?.comprehensionQuiz ?? d.comprehensionQuiz,
+                prayer: data.day?.prayer ?? d.prayer,
+                actionStep: data.day?.actionStep ?? d.actionStep,
+              },
+              idx
+            )
+          : d
+      );
+
+      const updatedDevotional: GroupDevotional = { ...target, days: updatedDays };
+      setGroupDevotionals((prev) =>
+        prev.map((d) => (d.id === updatedDevotional.id ? updatedDevotional : d))
+      );
+
+      if (user) {
+        const mergedForSave = mergeGroupDevotionalWithProgress(
+          updatedDevotional,
+          memberProgressMap[updatedDevotional.id]
+        );
+        await saveGroupDevotional(user, mergedForSave, updatedDevotional.published);
+      }
+      clearQuizAnswers(`${userScopeId}_${activePlan.id}_day_${day.dayNumber}`);
+      showToast(`Día ${day.dayNumber} adaptado para el grupo.`);
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message ? err.message : 'No pudimos adaptar este día.';
+      showToast(msg);
+    } finally {
+      setIsRefiningDay(false);
+    }
+  };
+
+  const handleDeleteGroupDevotional = async (planId: string) => {
+    if (!isAdmin) {
+      showToast('Solo el administrador puede eliminar devocionales.');
+      return;
+    }
+    recordPlanIdAsDeleted(planId);
+    setGroupDevotionals((prev) => {
+      const remaining = prev.filter((p) => p.id !== planId);
+      savePersistedGroupDevotionals(remaining);
+      return remaining;
+    });
+    if (activePlanId === planId) {
+      const next = groupDevotionals.find((p) => p.id !== planId);
+      setActivePlanId(next?.id ?? null);
+    }
+    if (user) {
+      try {
+        await deleteGroupDevotional(planId);
+      } catch (err) {
+        console.error('Error deleting group devotional in cloud:', err);
+        showToast('Devocional eliminado localmente.');
+        return;
+      }
+    }
+    showToast('Devocional eliminado definitivamente por el administrador.');
+  };
+
+  const handleToggleMemberAccess = async (uid: string, nextActive: boolean) => {
+    if (!isAdmin) return;
+    setMemberSummaries((prev) =>
+      prev.map((s) =>
+        s.member.uid === uid
+          ? { ...s, member: { ...s.member, active: nextActive } }
+          : s
+      )
+    );
+    if (user) {
+      try {
+        await toggleMemberActive(uid, nextActive);
+        showToast(nextActive ? 'Acceso reactivado.' : 'Acceso del miembro pausado.');
+      } catch (err) {
+        console.error('Error toggling member active status:', err);
+        showToast('No se pudo actualizar el acceso del miembro.');
+        void refreshMembersOverview();
+      }
+    }
+  };
+
+  // --- Member & Personal Isolated Progress Actions ---
+  const persistOwnProgress = useCallback(
+    (
+      planTemplate: DevotionalPlan,
+      updater: (currentPlan: DevotionalPlan) => DevotionalPlan,
+      debounceMs: number
+    ) => {
+      const ownerId = user?.uid || userScopeId;
+      const groupDev = groupDevotionals.find((g) => g.id === planTemplate.id);
+
+      setMemberProgressMap((prevProg) => {
+        const currentMerged = groupDev
+          ? mergeGroupDevotionalWithProgress(
+              groupDev,
+              prevProg[planTemplate.id],
+              memberPrivateReflectionsMap[planTemplate.id]
+            )
+          : planTemplate;
+        const nextPlan = updater(currentMerged);
+        const progressPayload = extractMemberProgressPayload(nextPlan, ownerId);
+        const reflectionsPayload = extractPrivateReflectionsPayload(nextPlan, ownerId);
+
+        setMemberPrivateReflectionsMap((prevRefl) => ({
+          ...prevRefl,
+          [planTemplate.id]: {
+            ...reflectionsPayload,
+            updatedAtIso: new Date().toISOString(),
+          },
+        }));
+
+        if (user) {
+          if (progressSaveTimerRef.current) {
+            window.clearTimeout(progressSaveTimerRef.current);
+          }
+          if (debounceMs <= 0) {
+            void Promise.all([
+              saveMemberProgress(user.uid, nextPlan),
+              saveMemberPrivateReflections(user.uid, nextPlan),
+            ]).catch((err) =>
+              console.error('Error saving personal progress & reflections:', err)
+            );
+          } else {
+            progressSaveTimerRef.current = window.setTimeout(() => {
+              void Promise.all([
+                saveMemberProgress(user.uid, nextPlan),
+                saveMemberPrivateReflections(user.uid, nextPlan),
+              ]).catch((err) =>
+                console.error('Error saving personal progress & reflections:', err)
+              );
+            }, debounceMs);
+          }
+        }
+
+        return {
+          ...prevProg,
+          [planTemplate.id]: {
+            ...progressPayload,
+            updatedAtIso: new Date().toISOString(),
+          },
+        };
+      });
+    },
+    [groupDevotionals, memberPrivateReflectionsMap, user, userScopeId]
+  );
+
+  const handleUpdateDayProgress = (
+    dayNumber: number,
+    patch: Partial<DevotionalDay>
+  ) => {
+    if (!activePlan) return;
+    const isTypingOnly =
+      'personalNote' in patch && !('completed' in patch) && !('highlighted' in patch);
+    persistOwnProgress(
+      activePlan,
+      (currentPlan) => {
+        const updatedDays = currentPlan.days.map((d) =>
+          d.dayNumber === dayNumber ? { ...d, ...patch } : d
+        );
+        return sanitizePlan(
+          { ...currentPlan, days: updatedDays },
+          currentPlan.ownerId,
+          currentPlan.id
+        );
+      },
+      isTypingOnly ? 1100 : 0
+    );
+  };
+
+  const handleUpdatePlanReminder = (planId: string, reminder: ReminderConfig) => {
+    const target = mergedPlans.find((p) => p.id === planId);
+    if (!target) return;
+    persistOwnProgress(
+      target,
+      (currentPlan) =>
+        sanitizePlan({ ...currentPlan, reminder }, currentPlan.ownerId, currentPlan.id),
+      600
+    );
+  };
+
+  const handleAddCustomVerse = async (input: {
+    verseRef: string;
+    verseText: string;
+    tone: HighlightTone;
+    note: string;
+  }) => {
+    const id = generateSafeId('verse');
+    let item: HighlightedVerseItem = {
+      id,
+      ownerId: userScopeId,
+      planId: '',
+      planTitle: 'Versículo personal',
+      dayNumber: 0,
+      verseRef: input.verseRef,
+      verseText: input.verseText,
+      tone: input.tone,
+      note: input.note,
+    };
+
+    if (user) {
+      try {
+        item = await saveCustomVerseToFirestore(user.uid, item);
+      } catch (err) {
+        console.error('Error saving custom verse to cloud:', err);
+      }
+    }
+    setCustomVerses((prev) => [item, ...prev]);
+    showToast('Versículo destacado guardado.');
+  };
+
+  const handleRemoveHighlightedVerse = async (item: HighlightedVerseItem) => {
+    if (item.dayNumber > 0 && item.planId) {
+      const targetPlan = mergedPlans.find((p) => p.id === item.planId);
+      if (targetPlan) {
+        persistOwnProgress(
+          targetPlan,
+          (currentPlan) => ({
+            ...currentPlan,
+            days: currentPlan.days.map((d) =>
+              d.dayNumber === item.dayNumber ? { ...d, highlighted: false } : d
+            ),
+          }),
+          0
+        );
+      }
+    } else {
+      setCustomVerses((prev) => prev.filter((v) => v.id !== item.id));
+      if (user) {
+        try {
+          await deleteCustomVerseFromFirestore(user.uid, item.id);
+        } catch (err) {
+          console.error('Error deleting custom verse from cloud:', err);
+        }
+      }
+    }
+    showToast('Versículo quitado de destacados.');
+  };
+
+  const handleRequestPushPermission = async () => {
+    const next = await requestPushPermission();
+    setPermissionState(next);
+    if (next === 'granted') {
+      showToast('Notificaciones push activadas.');
+    } else if (next === 'denied') {
+      showToast('El navegador bloqueó el permiso de notificaciones.');
+    }
+  };
+
+  const handleTestPushNotification = async (plan: DevotionalPlan | null) => {
+    const target = plan || activePlan;
+    const nextDay = target ? getNextPendingDay(target) : null;
+    const title = target ? `Senda · ${target.title}` : 'Senda · Recordatorio diario';
+    const body =
+      target && nextDay
+        ? `${target.reminder.customMessage} — "${nextDay.keyVerseText}" (${nextDay.keyVerseRef})`
+        : 'Es buen momento para tu lectura bíblica de hoy.';
+
+    setLastNotificationPreview({ title, body });
+    const result = await dispatchDevotionalPushNotification({
+      title,
+      body,
+      planId: target?.id || 'default',
+    });
+
+    if (result.deliveredViaBrowser) {
+      showToast('Notificación push enviada al sistema.');
+    } else {
+      showToast('Vista previa del recordatorio mostrada.');
+    }
+  };
+
+  const userDisplayLabel = user
+    ? user.displayName || user.email?.split('@')[0] || 'Mi cuenta'
+    : demoRole === 'admin'
+      ? 'Administrador'
+      : demoRole === 'member'
+        ? 'Miembro del grupo'
+        : null;
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#FAF8F4] text-[#1C1917]">
+      <TopNav
+        activeTab={safeTab}
+        onSelectTab={(tab) => {
+          setActiveTab(tab);
+          if (tab === 'members' && isAdmin) {
+            void refreshMembersOverview();
+          }
+        }}
+        isAuthenticated={isAuthenticated && !memberPaused}
+        isAdmin={isAdmin}
+        userDisplayLabel={userDisplayLabel}
+        authReady={authReady}
+        onSignIn={handleSignIn}
+        onSignOut={handleSignOut}
+      />
+
+      {bannerToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-40 max-w-sm bg-[#1C1917] text-[#FAF8F4] px-4 py-3 rounded-xl shadow-lg flex items-start gap-3 text-xs sm:text-sm"
+        >
+          <Bell className="w-4 h-4 text-[#E9D18B] mt-0.5 shrink-0" aria-hidden="true" />
+          <span className="leading-snug">{bannerToast}</span>
+          <button
+            type="button"
+            onClick={() => setBannerToast(null)}
+            aria-label="Cerrar aviso"
+            className="text-[#A8A29E] hover:text-white shrink-0"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      <main className="flex-1">
+        {!authReady || isLoadingData ? (
+          <div className="max-w-4xl mx-auto px-4 sm:px-6 py-20 text-center text-sm text-[#6B655E]">
+            Cargando los devocionales del grupo...
+          </div>
+        ) : !isAuthenticated ? (
+          <AuthGate authReady={authReady} onSignIn={handleSignIn} />
+        ) : memberPaused ? (
+          <AuthGate
+            authReady={authReady}
+            isPausedMember
+            userEmail={user?.email}
+            onSignIn={handleSignIn}
+            onSignOut={handleSignOut}
+          />
+        ) : (
+          <>
+            {isAdmin && safeTab === 'create' && (
+              <PlanCreator
+                onGenerate={handleGeneratePlan}
+                isGenerating={isGenerating}
+                generationStage={generationStage}
+                errorMessage={generateError}
+                activePlan={activePlan}
+                onOpenActivePlan={() => {
+                  setSelectedDayNumber(1);
+                  setActiveTab('reader');
+                }}
+              />
+            )}
+
+            {safeTab === 'library' && (
+              <PlanLibrary
+                plans={mergedPlans}
+                activePlanId={activePlan?.id ?? null}
+                isAdmin={isAdmin}
+                onSelectPlan={(planId) => {
+                  setActivePlanId(planId);
+                  setSelectedDayNumber(1);
+                  setActiveTab('reader');
+                }}
+                onTogglePublished={isAdmin ? handleTogglePublished : undefined}
+                onDeletePlan={isAdmin ? handleDeleteGroupDevotional : undefined}
+                onCreateNew={isAdmin ? () => setActiveTab('create') : undefined}
+              />
+            )}
+
+            {safeTab === 'reader' && (
+              <PlanReader
+                plan={activePlan}
+                selectedDayNumber={selectedDayNumber}
+                userScopeId={userScopeId}
+                isAdmin={isAdmin}
+                onSelectDay={setSelectedDayNumber}
+                onUpdateDayProgress={handleUpdateDayProgress}
+                onUpdateDayContent={isAdmin ? handleUpdateDayContent : undefined}
+                onTogglePublished={isAdmin ? handleTogglePublished : undefined}
+                onOpenReminders={() => setActiveTab('reminders')}
+                onRefineDayWithAI={isAdmin ? handleRefineDayWithAI : undefined}
+                isTogglingPublish={isTogglingPublish}
+                isRefiningDay={isRefiningDay}
+                onFallbackAction={() => setActiveTab(isAdmin ? 'create' : 'library')}
+              />
+            )}
+
+            {isAdmin && safeTab === 'members' && (
+              <GroupMembersView
+                summaries={memberSummaries}
+                devotionals={groupDevotionals}
+                isLoading={isLoadingMembers}
+                onRefresh={refreshMembersOverview}
+                onToggleMemberActive={handleToggleMemberAccess}
+              />
+            )}
+
+            {!isAdmin && safeTab === 'verses' && (
+              <HighlightedVersesView
+                verses={allHighlightedVerses}
+                onAddCustomVerse={handleAddCustomVerse}
+                onRemoveVerse={handleRemoveHighlightedVerse}
+                onJumpToPlanDay={(planId, dayNumber) => {
+                  setActivePlanId(planId);
+                  setSelectedDayNumber(dayNumber);
+                  setActiveTab('reader');
+                }}
+              />
+            )}
+
+            {safeTab === 'reminders' && (
+              <RemindersCenter
+                plans={mergedPlans}
+                permissionState={permissionState}
+                onRequestPermission={handleRequestPushPermission}
+                onTestPushNotification={handleTestPushNotification}
+                onUpdatePlanReminder={handleUpdatePlanReminder}
+                lastNotificationPreview={lastNotificationPreview}
+              />
+            )}
+          </>
+        )}
+      </main>
+
+      <footer className="border-t border-[#E6E0D6] py-6 px-4 sm:px-6 text-xs text-[#6B655E]">
+        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
+          <span>Senda · Devocionales semanales para tu grupo</span>
+          <span>Lectura serena, versículos destacados y seguimiento personal</span>
+        </div>
+      </footer>
+    </div>
+  );
+}

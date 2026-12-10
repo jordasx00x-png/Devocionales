@@ -1,0 +1,334 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private profile for an authenticated Senda user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "User email address (isolated to owner and admin).",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of account creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "GroupMember": {
+      "title": "GroupMember",
+      "description": "Church group membership record (PII-free, visible only to the member and admin).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the member currently has access to published group devotionals."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["member"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "active", "role", "createdAt", "updatedAt"]
+    },
+    "GroupDevotional": {
+      "title": "GroupDevotional",
+      "description": "Weekly devotional plan authored and published by the group administrator.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "theme": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "focus": {
+          "type": "string",
+          "enum": ["devocional", "estudio", "grupo"]
+        },
+        "estimatedMinutes": {
+          "type": "number"
+        },
+        "bibleVersion": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "weeklySummary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 800
+        },
+        "published": {
+          "type": "boolean",
+          "description": "True when visible to active church group members; false for admin drafts."
+        },
+        "days": {
+          "type": "array",
+          "description": "Ordered 7 daily devotional study entries (bounded to 7 items, excluding personal member progress)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "authorName",
+        "title",
+        "subtitle",
+        "theme",
+        "focus",
+        "estimatedMinutes",
+        "bibleVersion",
+        "weeklySummary",
+        "published",
+        "days",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MemberPlanProgress": {
+      "title": "MemberPlanProgress",
+      "description": "Strictly user-isolated progress, highlights, private notes, and reminder schedule for a group devotional.",
+      "type": "object",
+      "properties": {
+        "planId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "completedCount": {
+          "type": "number",
+          "description": "Number of completed days (0..7)."
+        },
+        "days": {
+          "type": "array",
+          "description": "Bounded array (1..7) of per-day completion, highlight tone, private note, and comprehension quiz answers (excludes private meditation answers)."
+        },
+        "reminder": {
+          "type": "object",
+          "description": "Member's personal daily push reminder schedule for this devotional."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["planId", "ownerId", "completedCount", "days", "reminder", "createdAt", "updatedAt"]
+    },
+    "MemberPrivateReflections": {
+      "title": "MemberPrivateReflections",
+      "description": "Strictly owner-only answers to personal meditation questions (blocked from Admin and all other members).",
+      "type": "object",
+      "properties": {
+        "planId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "days": {
+          "type": "array",
+          "description": "Bounded array (1..7) of per-day meditation answers (each day up to 5 answers, max 1000 chars each)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["planId", "ownerId", "days", "createdAt", "updatedAt"]
+    },
+    "HighlightedVerse": {
+      "title": "HighlightedVerse",
+      "description": "A highlighted Bible verse saved privately by a user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "planId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "planTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "dayNumber": {
+          "type": "number"
+        },
+        "verseRef": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "verseText": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 600
+        },
+        "tone": {
+          "type": "string",
+          "enum": ["amber", "sage", "stone"]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "planId",
+        "planTitle",
+        "dayNumber",
+        "verseRef",
+        "verseText",
+        "tone",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "description": "Admin role marker documents (read-only lookup; bootstrapped via admin email jordasx00x@gmail.com)."
+    },
+    "/members/{uid}": {
+      "schema": { "$ref": "#/entities/GroupMember" },
+      "description": "Church group member roster (listable by admin only; members can only read their own record)."
+    },
+    "/groupDevotionals/{planId}": {
+      "schema": { "$ref": "#/entities/GroupDevotional" },
+      "description": "Weekly devotionals authored by the admin. Active members may read published devotionals only; writes restricted strictly to admin."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile document containing user email and display name."
+    },
+    "/users/{userId}/progress/{planId}": {
+      "schema": { "$ref": "#/entities/MemberPlanProgress" },
+      "description": "Member devotional completions, highlights, reminders, and comprehension quiz answers (readable by owner and admin for compliance)."
+    },
+    "/users/{userId}/privateReflections/{planId}": {
+      "schema": { "$ref": "#/entities/MemberPrivateReflections" },
+      "description": "Strictly owner-only answers to personal meditation questions. Denied to Admin and all other users."
+    },
+    "/users/{userId}/verses/{verseId}": {
+      "schema": { "$ref": "#/entities/HighlightedVerse" },
+      "description": "Strictly owner-isolated highlighted Bible verses and study notes."
+    }
+  }
+}
