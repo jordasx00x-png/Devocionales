@@ -387,9 +387,8 @@ export async function fetchGroupDevotionals(
 
     return [];
   } catch (error) {
-    console.warn('Firestore fetchGroupDevotionals failed, gracefully using local cache:', error);
-    const cached = loadPersistedGroupDevotionals();
-    return isAdmin ? cached : cached.filter((p) => p.published);
+    console.error('Firestore fetchGroupDevotionals failed:', error);
+    throw error;
   }
 }
 
@@ -438,11 +437,8 @@ export async function saveGroupDevotional(
       updatedAtIso: new Date().toISOString(),
     };
   } catch (error) {
-    console.error('Firestore saveGroupDevotional error, plan safely preserved in local storage:', error);
-    return {
-      ...payload,
-      updatedAtIso: new Date().toISOString(),
-    };
+    console.error('Firestore saveGroupDevotional failed; the local copy is preserved but cloud sync did not complete:', error);
+    throw error;
   }
 }
 
