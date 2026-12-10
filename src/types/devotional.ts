@@ -107,6 +107,14 @@ export interface DevotionalPlan {
   updatedAtIso?: string;
 }
 
+export interface ChurchArea {
+  id: string;
+  name: string;
+  leaderUid: string;
+  createdAtIso?: string;
+  updatedAtIso?: string;
+}
+
 export interface GroupMemberRecord {
   uid: string;
   displayName: string;
@@ -161,6 +169,7 @@ export type AppTab =
   | 'library'
   | 'reader'
   | 'members'
+  | 'settings'
   | 'verses'
   | 'reminders'
   | 'shared';
