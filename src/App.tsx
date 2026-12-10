@@ -54,6 +54,8 @@ import {
   saveAccountDisplayName,
   fetchChurchAreas,
   saveChurchArea,
+  fetchChurchAreaForLeader,
+  saveChurchAreaDevotional,
 } from './services/devotionalStorage';
 import {
   buildGroupDevotionalPayload,
@@ -108,6 +110,7 @@ export default function App() {
   const [isSavingAccountName, setIsSavingAccountName] = useState(false);
   const [groupMembers, setGroupMembers] = useState<GroupMemberRecord[]>([]);
   const [churchAreas, setChurchAreas] = useState<ChurchArea[]>([]);
+  const [leaderArea, setLeaderArea] = useState<ChurchArea | null>(null);
   const [memberNameRequired, setMemberNameRequired] = useState(false);
   const [isSavingMemberName, setIsSavingMemberName] = useState(false);
   const [isLoadingData, setIsLoadingData] = useState(false);
@@ -212,6 +215,7 @@ export default function App() {
         setAccountDisplayName('');
         setGroupMembers([]);
         setChurchAreas([]);
+        setLeaderArea(null);
         // Retain persisted devotionals so created plans never disappear when unauthenticated
         const cached = loadPersistedGroupDevotionals();
         setGroupDevotionals(cached.filter((p) => p.published));
@@ -232,6 +236,18 @@ export default function App() {
 
         const membership = await ensureUserProfileAndMembership(nextUser, adminFlag);
         setAccountDisplayName(membership.displayName);
+        let currentLeaderArea: ChurchArea | null = null;
+        if (!adminFlag) {
+          try {
+            currentLeaderArea = await fetchChurchAreaForLeader(nextUser.uid);
+            setLeaderArea(currentLeaderArea);
+          } catch (areaError) {
+            console.error('Could not load assigned church area:', areaError);
+            setLeaderArea(null);
+          }
+        } else {
+          setLeaderArea(null);
+        }
         setMemberNameRequired(!adminFlag && membership.active && membership.needsName);
         if (!adminFlag && !membership.active) {
           setMemberPaused(true);
@@ -258,7 +274,7 @@ export default function App() {
         if (devotionalResult.status === 'fulfilled' && devotionalResult.value.length > 0) {
           setGroupDevotionals(devotionalResult.value);
           savePersistedGroupDevotionals(devotionalResult.value);
-          setActivePlanId((curr) => curr || devotionalResult.value[0]?.id || null);
+          setActivePlanId((curr) => currentLeaderArea?.assignedDevotionalId || curr || devotionalResult.value[0]?.id || null);
         } else {
           if (devotionalResult.status === 'rejected') {
             groupSyncFailed = true;
@@ -267,7 +283,7 @@ export default function App() {
           const cached = loadPersistedGroupDevotionals();
           const visible = adminFlag ? cached : cached.filter((p) => p.published);
           setGroupDevotionals(visible);
-          setActivePlanId((curr) => curr || visible[0]?.id || null);
+          setActivePlanId((curr) => currentLeaderArea?.assignedDevotionalId || curr || visible[0]?.id || null);
         }
 
         if (progressResult.status === 'fulfilled') setMemberProgressMap(progressResult.value);
@@ -1057,6 +1073,7 @@ export default function App() {
         }}
         isAuthenticated={isAuthenticated && !memberPaused}
         isAdmin={isAdmin}
+        isAreaLeader={Boolean(leaderArea)}
         userDisplayLabel={userDisplayLabel}
         authReady={authReady}
         onSignIn={handleSignIn}
@@ -1187,6 +1204,15 @@ export default function App() {
                 members={groupMembers}
                 onCreateArea={handleCreateChurchArea}
                 onAssignAreaLeader={handleAssignAreaLeader}
+                isAreaLeader={Boolean(leaderArea)}
+                leaderArea={leaderArea}
+                publishedPlans={mergedPlans.filter((plan) => plan.published)}
+                onAssignAreaDevotional={async (devotionalId) => {
+                  if (!leaderArea) return;
+                  await saveChurchAreaDevotional(leaderArea.id, devotionalId);
+                  setLeaderArea({ ...leaderArea, assignedDevotionalId: devotionalId });
+                  showToast('Devocional asignado a tu área.');
+                }}
               />
             )}
 
