@@ -6,6 +6,7 @@ interface TopNavProps {
   onSelectTab: (tab: AppTab) => void;
   isAuthenticated: boolean;
   isAdmin: boolean;
+  isAreaLeader: boolean;
   userDisplayLabel: string | null;
   authReady: boolean;
   onSignIn: () => void;
@@ -34,6 +35,7 @@ export function TopNav({
   onSelectTab,
   isAuthenticated,
   isAdmin,
+  isAreaLeader,
   userDisplayLabel,
   authReady,
   onSignIn,
@@ -56,7 +58,7 @@ export function TopNav({
           </button>
           {isAuthenticated && (
             <span className="hidden sm:inline text-xs text-[#6B655E] whitespace-nowrap">
-              {isAdmin ? 'Administrador' : 'Miembro'}
+              {isAdmin ? 'Administrador' : isAreaLeader ? 'Encargado' : 'Miembro'}
             </span>
           )}
         </div>
