@@ -572,8 +572,19 @@ export default function App() {
     if (!current) return;
     try {
       const saved = await saveChurchArea({ ...current, leaderUid });
+      if (current.leaderUid && current.leaderUid !== leaderUid) {
+        const oldLeader = groupMembers.find((member) => member.uid === current.leaderUid);
+        if (oldLeader?.areaId === areaId) {
+          await saveMemberArea(current.leaderUid, '');
+          setGroupMembers((members) => members.map((member) => member.uid === current.leaderUid ? { ...member, areaId: '' } : member));
+        }
+      }
+      if (leaderUid) {
+        await saveMemberArea(leaderUid, areaId);
+        setGroupMembers((members) => members.map((member) => member.uid === leaderUid ? { ...member, areaId } : member));
+      }
       setChurchAreas((items) => items.map((area) => area.id === saved.id ? saved : area));
-      showToast(leaderUid ? 'Encargado asignado.' : 'Encargado retirado.');
+      showToast(leaderUid ? 'Encargado asignado y añadido al área.' : 'Encargado retirado.');
     } catch (error) {
       console.error('Could not assign church area leader:', error);
       showToast('No se pudo guardar el encargado. Firebase debe tener activas las reglas de áreas.');
