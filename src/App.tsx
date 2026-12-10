@@ -235,8 +235,8 @@ export default function App() {
           fetchMemberPrivateReflectionsMap(nextUser.uid),
           fetchUserCustomVerses(nextUser.uid),
         ]);
-        let hadPartialSyncError = false;
         let groupSyncFailed = false;
+        const failedSyncSections: string[] = [];
 
         if (devotionalResult.status === 'fulfilled' && devotionalResult.value.length > 0) {
           setGroupDevotionals(devotionalResult.value);
@@ -244,7 +244,6 @@ export default function App() {
           setActivePlanId((curr) => curr || devotionalResult.value[0]?.id || null);
         } else {
           if (devotionalResult.status === 'rejected') {
-            hadPartialSyncError = true;
             groupSyncFailed = true;
             console.error('Could not load group devotionals from Firestore:', devotionalResult.reason);
           }
@@ -256,23 +255,23 @@ export default function App() {
 
         if (progressResult.status === 'fulfilled') setMemberProgressMap(progressResult.value);
         else {
-          hadPartialSyncError = true;
+          failedSyncSections.push('el avance diario');
           console.error('Could not load member progress from Firestore:', progressResult.reason);
         }
         if (reflectionResult.status === 'fulfilled') setMemberPrivateReflectionsMap(reflectionResult.value);
         else {
-          hadPartialSyncError = true;
+          failedSyncSections.push('las respuestas privadas');
           console.error('Could not load private reflections from Firestore:', reflectionResult.reason);
         }
         if (verseResult.status === 'fulfilled') setCustomVerses(verseResult.value);
         else {
-          hadPartialSyncError = true;
+          failedSyncSections.push('los versículos guardados');
           console.error('Could not load personal verses from Firestore:', verseResult.reason);
         }
-        if (hadPartialSyncError) {
-          showToast(groupSyncFailed
-            ? 'No se pudieron cargar los devocionales de Firebase. Se muestra la última copia guardada.'
-            : 'Algunos datos personales no se sincronizaron. Los devocionales sí se cargaron desde Firebase.');
+        if (groupSyncFailed) {
+          showToast('No se pudieron cargar los devocionales de Firebase. Se muestra la última copia guardada.');
+        } else if (failedSyncSections.length > 0) {
+          showToast(`Los devocionales sí están sincronizados. No se cargaron ${failedSyncSections.join(', ')}.`);
         }
 
         setActiveTab((curr) => {
