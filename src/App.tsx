@@ -55,7 +55,9 @@ import {
   fetchChurchAreas,
   saveChurchArea,
   fetchChurchAreaForLeader,
+  fetchChurchAreaById,
   saveChurchAreaDevotional,
+  saveMemberArea,
 } from './services/devotionalStorage';
 import {
   buildGroupDevotionalPayload,
@@ -111,6 +113,7 @@ export default function App() {
   const [groupMembers, setGroupMembers] = useState<GroupMemberRecord[]>([]);
   const [churchAreas, setChurchAreas] = useState<ChurchArea[]>([]);
   const [leaderArea, setLeaderArea] = useState<ChurchArea | null>(null);
+  const [memberArea, setMemberArea] = useState<ChurchArea | null>(null);
   const [memberNameRequired, setMemberNameRequired] = useState(false);
   const [isSavingMemberName, setIsSavingMemberName] = useState(false);
   const [isLoadingData, setIsLoadingData] = useState(false);
@@ -216,6 +219,7 @@ export default function App() {
         setGroupMembers([]);
         setChurchAreas([]);
         setLeaderArea(null);
+        setMemberArea(null);
         // Retain persisted devotionals so created plans never disappear when unauthenticated
         const cached = loadPersistedGroupDevotionals();
         setGroupDevotionals(cached.filter((p) => p.published));
@@ -237,6 +241,18 @@ export default function App() {
         const membership = await ensureUserProfileAndMembership(nextUser, adminFlag);
         setAccountDisplayName(membership.displayName);
         let currentLeaderArea: ChurchArea | null = null;
+        let currentMemberArea: ChurchArea | null = null;
+        if (!adminFlag && membership.areaId) {
+          try {
+            currentMemberArea = await fetchChurchAreaById(membership.areaId);
+            setMemberArea(currentMemberArea);
+          } catch (areaError) {
+            console.error('Could not load the member area:', areaError);
+            setMemberArea(null);
+          }
+        } else {
+          setMemberArea(null);
+        }
         if (!adminFlag) {
           try {
             currentLeaderArea = await fetchChurchAreaForLeader(nextUser.uid);
@@ -274,7 +290,7 @@ export default function App() {
         if (devotionalResult.status === 'fulfilled' && devotionalResult.value.length > 0) {
           setGroupDevotionals(devotionalResult.value);
           savePersistedGroupDevotionals(devotionalResult.value);
-          setActivePlanId((curr) => currentLeaderArea?.assignedDevotionalId || curr || devotionalResult.value[0]?.id || null);
+          setActivePlanId((curr) => (currentMemberArea || currentLeaderArea)?.assignedDevotionalId || curr || devotionalResult.value[0]?.id || null);
         } else {
           if (devotionalResult.status === 'rejected') {
             groupSyncFailed = true;
@@ -283,7 +299,7 @@ export default function App() {
           const cached = loadPersistedGroupDevotionals();
           const visible = adminFlag ? cached : cached.filter((p) => p.published);
           setGroupDevotionals(visible);
-          setActivePlanId((curr) => currentLeaderArea?.assignedDevotionalId || curr || visible[0]?.id || null);
+          setActivePlanId((curr) => (currentMemberArea || currentLeaderArea)?.assignedDevotionalId || curr || visible[0]?.id || null);
         }
 
         if (progressResult.status === 'fulfilled') setMemberProgressMap(progressResult.value);
@@ -385,7 +401,12 @@ export default function App() {
 
   // Merge group devotionals with ONLY this authenticated user's isolated progress
   const mergedPlans = useMemo(() => {
-    const visible = groupDevotionals.filter((gd) => isAdmin || gd.published);
+    const selectedArea = memberArea || leaderArea;
+    const visible = groupDevotionals.filter((gd) =>
+      isAdmin || (selectedArea?.assignedDevotionalId
+        ? gd.id === selectedArea.assignedDevotionalId
+        : gd.published)
+    );
     return visible.map((gd) =>
       mergeGroupDevotionalWithProgress(
         gd,
@@ -393,7 +414,7 @@ export default function App() {
         memberPrivateReflectionsMap[gd.id]
       )
     );
-  }, [groupDevotionals, memberProgressMap, memberPrivateReflectionsMap, isAdmin]);
+  }, [groupDevotionals, memberProgressMap, memberPrivateReflectionsMap, isAdmin, memberArea, leaderArea]);
 
   const activePlan = useMemo(
     () => mergedPlans.find((p) => p.id === activePlanId) || mergedPlans[0] || null,
@@ -512,6 +533,20 @@ export default function App() {
       console.error('Could not create church area:', error);
       showToast('No se pudo crear el área. Firebase debe tener activas las reglas de áreas.');
       throw error;
+    }
+  };
+
+  const handleAssignMemberArea = async (memberUid: string, areaId: string) => {
+    if (!isAdmin) return;
+    try {
+      await saveMemberArea(memberUid, areaId);
+      setGroupMembers((members) => members.map((member) =>
+        member.uid === memberUid ? { ...member, areaId } : member
+      ));
+      showToast(areaId ? 'Miembro asignado al área.' : 'Miembro retirado del área.');
+    } catch (error) {
+      console.error('Could not assign member to area:', error);
+      showToast('No se pudo guardar el área del miembro. Revisa las reglas de Firebase.');
     }
   };
 
@@ -1204,9 +1239,12 @@ export default function App() {
                 members={groupMembers}
                 onCreateArea={handleCreateChurchArea}
                 onAssignAreaLeader={handleAssignAreaLeader}
+                onAssignMemberArea={handleAssignMemberArea}
                 isAreaLeader={Boolean(leaderArea)}
                 leaderArea={leaderArea}
-                publishedPlans={mergedPlans.filter((plan) => plan.published)}
+                publishedPlans={groupDevotionals.filter((plan) => plan.published).map((plan) =>
+                  mergeGroupDevotionalWithProgress(plan, memberProgressMap[plan.id], memberPrivateReflectionsMap[plan.id])
+                )}
                 onAssignAreaDevotional={async (devotionalId) => {
                   if (!leaderArea) return;
                   await saveChurchAreaDevotional(leaderArea.id, devotionalId);
