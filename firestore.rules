@@ -286,6 +286,35 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidChurchArea(data, areaId) {
+      return data.keys().hasAll(['id', 'name', 'leaderUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'leaderUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == areaId
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.leaderUid is string && data.leaderUid.size() <= 128
+        && (data.leaderUid == '' || isValidId(data.leaderUid))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /churchAreas/{areaId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(areaId)
+        && isValidChurchArea(incoming(), areaId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(areaId)
+        && isValidChurchArea(incoming(), areaId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'leaderUid', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(areaId);
+    }
+
     // --- Collection Rules ---
 
     match /admins/{uid} {
