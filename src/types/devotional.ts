@@ -34,6 +34,7 @@ export interface MemberDayState {
   highlightTone: HighlightTone;
   personalNote: string;
   quizAnswers: number[]; // -1 = sin responder, 0..3 = opción elegida
+  reflectionCompleted: boolean; // Solo indica si respondió todas las preguntas; nunca incluye el texto
   reflectionAnswers: string[]; // Respuestas privadas por cada pregunta para meditar (nunca en progress compartido con admin)
 }
 
