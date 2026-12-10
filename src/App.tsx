@@ -418,11 +418,13 @@ export default function App() {
   // Merge group devotionals with ONLY this authenticated user's isolated progress
   const mergedPlans = useMemo(() => {
     const selectedArea = memberArea || leaderArea;
-    const visible = groupDevotionals.filter((gd) =>
-      isAdmin || (selectedArea?.assignedDevotionalId
-        ? gd.id === selectedArea.assignedDevotionalId
-        : gd.published)
-    );
+    const visible = groupDevotionals.filter((gd) => {
+      if (isAdmin) return true;
+      if (leaderArea) return Boolean(leaderArea.assignedDevotionalId) && gd.id === leaderArea.assignedDevotionalId;
+      if (memberArea?.leaderUid) return Boolean(memberArea.assignedDevotionalId) && gd.id === memberArea.assignedDevotionalId;
+      if (memberArea?.assignedDevotionalId) return gd.id === memberArea.assignedDevotionalId;
+      return gd.published;
+    });
     return visible.map((gd) =>
       mergeGroupDevotionalWithProgress(
         gd,
