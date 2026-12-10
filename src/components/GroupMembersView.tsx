@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CheckCircle2, Eye, RefreshCw, ShieldCheck, UserCheck, UserX, X, XCircle } from 'lucide-react';
+import { Check, CheckCircle2, Eye, RefreshCw, ShieldCheck, UserCheck, UserX, X, XCircle } from 'lucide-react';
 import type { GroupDevotional, MemberComplianceSummary } from '../types/devotional';
 import { summarizeMemberPlanQuiz } from '../utils/planLogic';
 
@@ -122,6 +122,20 @@ export function GroupMembersView({
                                 style={{ width: `${pct}%` }}
                               />
                             </div>
+                            {plan.days.some((day) => day.questions.length > 0) && (
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#57534E]">
+                                <span>Preguntas para meditar:</span>
+                                {plan.days.filter((day) => day.questions.length > 0).map((day) => {
+                                  const answered = Boolean(prog?.days.find((entry) => entry.dayNumber === day.dayNumber)?.reflectionCompleted);
+                                  return (
+                                    <span key={day.dayNumber} className={answered ? 'inline-flex items-center gap-1 text-[#234232]' : 'text-[#8A8176]'} aria-label={`Día ${day.dayNumber}: ${answered ? 'respondidas' : 'pendientes'}`}>
+                                      {answered && <Check className="w-3 h-3" aria-hidden="true" />}
+                                      Día {day.dayNumber}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            )}
                             <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px] text-[#57534E]">
                               <span className="truncate">
                                 Cuestionario: <strong className="font-medium text-[#1C1917]">{quizSummary.correctCount}/{quizSummary.totalQuestions}</strong> aciertos
