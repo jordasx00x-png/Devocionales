@@ -43,6 +43,29 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/churchAreas/$(areaId)).data.leaderUid == request.auth.uid;
     }
 
+    function isLeaderOfOwnArea() {
+      return isActiveMember()
+        && exists(/databases/$(database)/documents/members/$(request.auth.uid))
+        && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.areaId is string
+        && exists(/databases/$(database)/documents/churchAreas/$(get(/databases/$(database)/documents/members/$(request.auth.uid)).data.areaId))
+        && get(/databases/$(database)/documents/churchAreas/$(get(/databases/$(database)/documents/members/$(request.auth.uid)).data.areaId)).data.leaderUid == request.auth.uid;
+    }
+
+    function isAreaLeaderOfMember(userId) {
+      return isActiveMember()
+        && exists(/databases/$(database)/documents/members/$(userId))
+        && get(/databases/$(database)/documents/members/$(userId)).data.areaId is string
+        && isAreaLeader(get(/databases/$(database)/documents/members/$(userId)).data.areaId);
+    }
+
+    function isAssignedAreaDevotional(planId) {
+      return isActiveMember()
+        && exists(/databases/$(database)/documents/members/$(request.auth.uid))
+        && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.areaId is string
+        && exists(/databases/$(database)/documents/churchAreas/$(get(/databases/$(database)/documents/members/$(request.auth.uid)).data.areaId))
+        && get(/databases/$(database)/documents/churchAreas/$(get(/databases/$(database)/documents/members/$(request.auth.uid)).data.areaId)).data.assignedDevotionalId == planId;
+    }
+
     function isChurchAreaMember(areaId) {
       return isActiveMember()
         && exists(/databases/$(database)/documents/members/$(request.auth.uid))
@@ -338,7 +361,7 @@ service cloud.firestore {
         && incoming().assignedDevotionalId is string
         && (incoming().assignedDevotionalId == '' || (
           isValidId(incoming().assignedDevotionalId)
-          && get(/databases/$(database)/documents/groupDevotionals/$(incoming().assignedDevotionalId)).data.published == true
+          && exists(/databases/$(database)/documents/groupDevotionals/$(incoming().assignedDevotionalId))
         ))
         && incoming().diff(existing()).affectedKeys().hasOnly(['assignedDevotionalId', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(areaId);
@@ -354,7 +377,7 @@ service cloud.firestore {
 
     match /members/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
-      allow list: if isAdmin();
+      allow list: if isAdmin() || isAreaLeader(resource.data.areaId);
       allow create: if isVerifiedUser()
         && isValidId(uid)
         && isOwner(uid)
@@ -377,8 +400,8 @@ service cloud.firestore {
     }
 
     match /groupDevotionals/{planId} {
-      allow get: if isValidId(planId) && (isAdmin() || (isActiveMember() && existing().published == true));
-      allow list: if isAdmin() || (isActiveMember() && resource.data.published == true);
+      allow get: if isValidId(planId) && (isAdmin() || (isActiveMember() && (existing().published == true || isAssignedAreaDevotional(planId))));
+      allow list: if isAdmin() || isLeaderOfOwnArea() || (isActiveMember() && resource.data.published == true);
       allow create: if isAdmin()
         && isValidId(planId)
         && isValidGroupDevotional(incoming(), planId)
@@ -415,8 +438,8 @@ service cloud.firestore {
       allow delete: if false;
 
       match /progress/{planId} {
-        allow get: if isValidId(userId) && isValidId(planId) && (isOwner(userId) || isAdmin());
-        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin()) && resource.data.ownerId == userId;
+        allow get: if isValidId(userId) && isValidId(planId) && (isOwner(userId) || isAdmin() || isAreaLeaderOfMember(userId));
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin() || isAreaLeaderOfMember(userId)) && resource.data.ownerId == userId;
         allow create: if isVerifiedUser()
           && isValidId(userId)
           && isValidId(planId)
