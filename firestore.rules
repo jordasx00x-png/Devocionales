@@ -121,6 +121,7 @@ service cloud.firestore {
         && days[0].actionStep is string && days[0].actionStep.size() <= 600
         && days[0].personalNote is string && days[0].personalNote.size() <= 600
         && days[0].completed is bool
+        && days[0].reflectionCompleted is bool
         && days[0].highlighted is bool
         && days[0].highlightTone in ['amber', 'sage', 'stone'];
     }
@@ -152,8 +153,8 @@ service cloud.firestore {
         && days.size() >= 1
         && days.size() <= 7
         && days[0] is map
-        && days[0].keys().hasAll(['dayNumber', 'completed', 'highlighted', 'highlightTone', 'personalNote', 'quizAnswers'])
-        && days[0].keys().hasOnly(['dayNumber', 'completed', 'highlighted', 'highlightTone', 'personalNote', 'quizAnswers'])
+        && days[0].keys().hasAll(['dayNumber', 'completed', 'highlighted', 'highlightTone', 'personalNote', 'quizAnswers', 'reflectionCompleted'])
+        && days[0].keys().hasOnly(['dayNumber', 'completed', 'highlighted', 'highlightTone', 'personalNote', 'quizAnswers', 'reflectionCompleted'])
         && days[0].dayNumber is number && days[0].dayNumber >= 1 && days[0].dayNumber <= 7
         && days[0].completed is bool
         && days[0].highlighted is bool
