@@ -101,10 +101,10 @@ export function SettingsView({
         <section className="bg-white border border-[#E6E0D6] rounded-xl p-5 sm:p-6 space-y-4">
           <div>
             <h2 className="font-editorial text-2xl font-medium text-[#1C1917]">Encargado de {leaderArea.name}</h2>
-            <p className="mt-1 text-sm text-[#57534E]">Elige cuál de los devocionales publicados quedará asignado a tu área. Tu propio avance se guarda en tu cuenta como el de cualquier miembro.</p>
+            <p className="mt-1 text-sm text-[#57534E]">Elige un devocional creado por el administrador. Puede estar como borrador; al asignarlo, quedará visible para los miembros de tu área. Tu propio avance se guarda en tu cuenta como el de cualquier miembro.</p>
           </div>
           <label className="block space-y-1.5">
-            <span className="text-sm font-medium text-[#1C1917]">Devocional para el área</span>
+            <span className="text-sm font-medium text-[#1C1917]">Devocional de esta semana</span>
             <select
               value={leaderArea.assignedDevotionalId || ''}
               onChange={async (event) => {
@@ -117,10 +117,10 @@ export function SettingsView({
               className="w-full max-w-xl px-3.5 py-2.5 min-h-[44px] border border-[#D8D0C3] rounded-lg bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#234232]"
             >
               <option value="">Selecciona un devocional</option>
-              {publishedPlans.map((plan) => <option key={plan.id} value={plan.id}>{plan.title}</option>)}
+              {publishedPlans.map((plan) => <option key={plan.id} value={plan.id}>{plan.title}{plan.published ? '' : ' (borrador)'}</option>)}
             </select>
             {isSavingAreaPlan && <span className="block text-xs text-[#6B655E]">Guardando…</span>}
-            {publishedPlans.length === 0 && <span className="block text-xs text-[#8A8176]">El administrador todavía no ha publicado devocionales.</span>}
+            {publishedPlans.length === 0 && <span className="block text-xs text-[#8A8176]">El administrador todavía no ha creado devocionales.</span>}
           </label>
         </section>
       )}
