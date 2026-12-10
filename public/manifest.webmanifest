@@ -1,0 +1,21 @@
+{
+  "id": "/",
+  "name": "Senda — Planes Semanales de Devocionales",
+  "short_name": "Senda",
+  "description": "Crea planes semanales de devocionales y estudio bíblico, guarda versículos y programa recordatorios.",
+  "lang": "es",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#FAF8F4",
+  "theme_color": "#234232",
+  "icons": [
+    {
+      "src": "/icons/senda.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
