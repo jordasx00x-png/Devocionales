@@ -57,6 +57,7 @@ import {
   fetchChurchAreaForLeader,
   fetchChurchAreaById,
   saveChurchAreaDevotional,
+  subscribeChurchArea,
   saveMemberArea,
 } from './services/devotionalStorage';
 import {
@@ -370,6 +371,20 @@ export default function App() {
       () => showToast('No se pudo mantener la sincronización en vivo con Firebase. Se conserva la última copia disponible.')
     );
   }, [authReady, demoRole, isAdmin, memberPaused, showToast, user]);
+
+  useEffect(() => {
+    if (!authReady || !user || isAdmin) return;
+    const area = memberArea || leaderArea;
+    if (!area) return;
+    return subscribeChurchArea(
+      area.id,
+      (updatedArea) => {
+        if (memberArea?.id === updatedArea.id) setMemberArea(updatedArea);
+        if (leaderArea?.id === updatedArea.id) setLeaderArea(updatedArea);
+      },
+      () => showToast('No se pudo actualizar en vivo el devocional de tu área.')
+    );
+  }, [authReady, user, isAdmin, memberArea?.id, leaderArea?.id, showToast]);
 
   // Continuously guarantee that created devotionals are preserved in local storage
   useEffect(() => {
