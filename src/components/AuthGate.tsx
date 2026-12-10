@@ -95,7 +95,7 @@ export function AuthGate({
         <div className="lg:col-span-5">
           <div className="relative rounded-xl overflow-hidden border border-[#E6E0D6] bg-[#EFEAE0] aspect-[4/3]">
             <img
-              src="/src/assets/images/hero_devotional_still_life_1796836719255.jpg"
+              src={`${import.meta.env.BASE_URL}src/assets/images/hero_devotional_still_life_1796836719255.jpg`}
               alt="Biblia abierta sobre piedra cálida junto a una libreta y una rama de olivo bajo luz suave de mañana"
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"
