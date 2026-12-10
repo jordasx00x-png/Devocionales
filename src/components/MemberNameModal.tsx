@@ -65,6 +65,7 @@ export function MemberNameModal({ isSaving, onSubmit }: MemberNameModalProps) {
               required
               maxLength={50}
               autoComplete="given-name"
+              autoCapitalize="words"
               value={firstName}
               onChange={(event) => setFirstName(event.target.value)}
               className="w-full rounded-lg border border-[#D8D0C3] bg-white px-3.5 py-3 text-sm outline-none transition focus:border-[#234232] focus:ring-2 focus:ring-[#234232]/15"
@@ -77,6 +78,7 @@ export function MemberNameModal({ isSaving, onSubmit }: MemberNameModalProps) {
               required
               maxLength={50}
               autoComplete="family-name"
+              autoCapitalize="words"
               value={lastName}
               onChange={(event) => setLastName(event.target.value)}
               className="w-full rounded-lg border border-[#D8D0C3] bg-white px-3.5 py-3 text-sm outline-none transition focus:border-[#234232] focus:ring-2 focus:ring-[#234232]/15"
