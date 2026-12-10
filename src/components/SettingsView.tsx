@@ -11,6 +11,7 @@ interface SettingsViewProps {
   members: GroupMemberRecord[];
   onCreateArea: (name: string) => Promise<void>;
   onAssignAreaLeader: (areaId: string, leaderUid: string) => Promise<void>;
+  onAssignMemberArea: (memberUid: string, areaId: string) => Promise<void>;
   isAreaLeader: boolean;
   leaderArea: ChurchArea | null;
   publishedPlans: DevotionalPlan[];
@@ -26,6 +27,7 @@ export function SettingsView({
   members,
   onCreateArea,
   onAssignAreaLeader,
+  onAssignMemberArea,
   isAreaLeader,
   leaderArea,
   publishedPlans,
@@ -186,6 +188,24 @@ export function SettingsView({
                   </div>
                 );
               })}
+            </div>
+          )}
+          {activeMembers.length > 0 && areas.length > 0 && (
+            <div className="border-t border-[#EAE5DC] pt-5 space-y-3">
+              <h3 className="font-medium text-sm text-[#1C1917]">Área de cada miembro</h3>
+              {activeMembers.map((member) => (
+                <label key={member.uid} className="flex flex-col sm:flex-row sm:items-center gap-2 sm:justify-between text-sm">
+                  <span className="text-[#57534E]">{member.displayName}</span>
+                  <select
+                    value={member.areaId || ''}
+                    onChange={(event) => void onAssignMemberArea(member.uid, event.target.value)}
+                    className="w-full sm:w-64 px-3 py-2 min-h-[40px] border border-[#D8D0C3] rounded-lg bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#234232]"
+                  >
+                    <option value="">Sin área</option>
+                    {areas.map((area) => <option key={area.id} value={area.id}>{area.name}</option>)}
+                  </select>
+                </label>
+              ))}
             </div>
           )}
           {activeMembers.length === 0 && (
