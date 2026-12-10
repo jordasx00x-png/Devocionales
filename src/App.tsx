@@ -192,10 +192,10 @@ export default function App() {
   }, []);
 
   const refreshMembersOverview = useCallback(async () => {
-    if (!user || !isAdmin) return;
+    if (!user || (!isAdmin && !leaderArea)) return;
     setIsLoadingMembers(true);
     try {
-      const members = await fetchGroupMembers();
+      const members = await fetchGroupMembers(isAdmin ? '' : leaderArea?.id || '');
       const summaries = await fetchMembersComplianceForAdmin(members);
       setGroupMembers(members);
       setMemberSummaries(summaries);
@@ -204,7 +204,7 @@ export default function App() {
     } finally {
       setIsLoadingMembers(false);
     }
-  }, [user, isAdmin]);
+  }, [user, isAdmin, leaderArea]);
 
   // Firebase Auth subscription & isolated role-based cloud load
   useEffect(() => {
@@ -278,7 +278,7 @@ export default function App() {
 
         setMemberPaused(false);
         const [devotionalResult, progressResult, reflectionResult, verseResult] = await Promise.allSettled([
-          fetchGroupDevotionals(adminFlag, nextUser),
+          fetchGroupDevotionals(adminFlag, nextUser, Boolean(currentLeaderArea), (currentMemberArea || currentLeaderArea)?.assignedDevotionalId || ''),
           fetchMemberProgressMap(nextUser.uid),
           adminFlag
             ? Promise.resolve({} as Record<string, MemberPrivateReflections>)
@@ -334,12 +334,12 @@ export default function App() {
           return curr;
         });
 
-        if (adminFlag) {
-          const members = await fetchGroupMembers();
+        if (adminFlag || currentLeaderArea) {
+          const members = await fetchGroupMembers(adminFlag ? '' : currentLeaderArea?.id || '');
           const summaries = await fetchMembersComplianceForAdmin(members);
           setGroupMembers(members);
           setMemberSummaries(summaries);
-          try {
+          if (adminFlag) try {
             setChurchAreas(await fetchChurchAreas());
           } catch (areaError) {
             console.error('Could not load church areas:', areaError);
@@ -363,6 +363,7 @@ export default function App() {
     if (!authReady || !user || memberPaused || demoRole) return;
     return subscribeGroupDevotionals(
       isAdmin,
+      Boolean(leaderArea),
       (items) => {
         setGroupDevotionals(items);
         savePersistedGroupDevotionals(items);
@@ -370,7 +371,7 @@ export default function App() {
       },
       () => showToast('No se pudo mantener la sincronización en vivo con Firebase. Se conserva la última copia disponible.')
     );
-  }, [authReady, demoRole, isAdmin, memberPaused, showToast, user]);
+  }, [authReady, demoRole, isAdmin, Boolean(leaderArea), memberPaused, showToast, user]);
 
   useEffect(() => {
     if (!authReady || !user || isAdmin) return;
@@ -405,14 +406,14 @@ export default function App() {
 
   // Enforce strict client route isolation
   const safeTab: AppTab = useMemo(() => {
-    if (!isAdmin && (activeTab === 'create' || activeTab === 'members')) {
+    if (!isAdmin && (activeTab === 'create' || (activeTab === 'members' && !leaderArea))) {
       return 'library';
     }
     if (isAdmin && activeTab === 'verses') {
       return 'library';
     }
     return activeTab;
-  }, [isAdmin, activeTab]);
+  }, [isAdmin, activeTab, leaderArea]);
 
   // Merge group devotionals with ONLY this authenticated user's isolated progress
   const mergedPlans = useMemo(() => {
@@ -1221,13 +1222,15 @@ export default function App() {
               />
             )}
 
-            {isAdmin && safeTab === 'members' && (
+            {(isAdmin || leaderArea) && safeTab === 'members' && (
               <GroupMembersView
                 summaries={memberSummaries}
-                devotionals={groupDevotionals}
+                devotionals={isAdmin ? groupDevotionals : groupDevotionals.filter((item) => item.id === leaderArea?.assignedDevotionalId).map((item) => ({ ...item, published: true }))}
                 isLoading={isLoadingMembers}
                 onRefresh={refreshMembersOverview}
-                onToggleMemberActive={handleToggleMemberAccess}
+                onToggleMemberActive={isAdmin ? handleToggleMemberAccess : undefined}
+                title={leaderArea ? `Seguimiento de ${leaderArea.name}` : undefined}
+                description={leaderArea ? `Miembros asignados a ${leaderArea.name} y su avance en el devocional de esta semana.` : undefined}
               />
             )}
 
@@ -1257,7 +1260,7 @@ export default function App() {
                 onAssignMemberArea={handleAssignMemberArea}
                 isAreaLeader={Boolean(leaderArea)}
                 leaderArea={leaderArea}
-                publishedPlans={groupDevotionals.filter((plan) => plan.published).map((plan) =>
+                publishedPlans={groupDevotionals.map((plan) =>
                   mergeGroupDevotionalWithProgress(plan, memberProgressMap[plan.id], memberPrivateReflectionsMap[plan.id])
                 )}
                 onAssignAreaDevotional={async (devotionalId) => {
