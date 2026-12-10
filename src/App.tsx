@@ -10,6 +10,7 @@ import { Bell, X } from 'lucide-react';
 import { auth, googleProvider } from './lib/firebase';
 import type {
   AppTab,
+  ChurchArea,
   DevotionalDay,
   DevotionalPlan,
   GeneratePlanInput,
@@ -17,6 +18,7 @@ import type {
   HighlightedVerseItem,
   HighlightTone,
   MemberComplianceSummary,
+  GroupMemberRecord,
   MemberPlanProgress,
   MemberPrivateReflections,
   ReminderConfig,
@@ -49,6 +51,9 @@ import {
   savePersistedGroupDevotionals,
   toggleMemberActive,
   saveMemberDisplayName,
+  saveAccountDisplayName,
+  fetchChurchAreas,
+  saveChurchArea,
 } from './services/devotionalStorage';
 import {
   buildGroupDevotionalPayload,
@@ -80,6 +85,7 @@ import { PlanLibrary } from './components/PlanLibrary';
 import { GroupMembersView } from './components/GroupMembersView';
 import { HighlightedVersesView } from './components/HighlightedVersesView';
 import { RemindersCenter } from './components/RemindersCenter';
+import { SettingsView } from './components/SettingsView';
 import { clearQuizAnswers } from './components/ComprehensionQuiz';
 
 function detectLocalhostDemoRole(): UserRole | null {
@@ -98,6 +104,10 @@ export default function App() {
   const [authReady, setAuthReady] = useState<boolean>(() => Boolean(demoRole));
   const [isAdmin, setIsAdmin] = useState<boolean>(() => demoRole === 'admin');
   const [memberPaused, setMemberPaused] = useState(false);
+  const [accountDisplayName, setAccountDisplayName] = useState('');
+  const [isSavingAccountName, setIsSavingAccountName] = useState(false);
+  const [groupMembers, setGroupMembers] = useState<GroupMemberRecord[]>([]);
+  const [churchAreas, setChurchAreas] = useState<ChurchArea[]>([]);
   const [memberNameRequired, setMemberNameRequired] = useState(false);
   const [isSavingMemberName, setIsSavingMemberName] = useState(false);
   const [isLoadingData, setIsLoadingData] = useState(false);
@@ -180,6 +190,7 @@ export default function App() {
     try {
       const members = await fetchGroupMembers();
       const summaries = await fetchMembersComplianceForAdmin(members);
+      setGroupMembers(members);
       setMemberSummaries(summaries);
     } catch (err) {
       console.error('Error loading members overview:', err);
@@ -198,6 +209,9 @@ export default function App() {
       if (!nextUser) {
         setIsAdmin(false);
         setMemberPaused(false);
+        setAccountDisplayName('');
+        setGroupMembers([]);
+        setChurchAreas([]);
         // Retain persisted devotionals so created plans never disappear when unauthenticated
         const cached = loadPersistedGroupDevotionals();
         setGroupDevotionals(cached.filter((p) => p.published));
@@ -217,6 +231,7 @@ export default function App() {
         setIsAdmin(adminFlag);
 
         const membership = await ensureUserProfileAndMembership(nextUser, adminFlag);
+        setAccountDisplayName(membership.displayName);
         setMemberNameRequired(!adminFlag && membership.active && membership.needsName);
         if (!adminFlag && !membership.active) {
           setMemberPaused(true);
@@ -289,7 +304,14 @@ export default function App() {
         if (adminFlag) {
           const members = await fetchGroupMembers();
           const summaries = await fetchMembersComplianceForAdmin(members);
+          setGroupMembers(members);
           setMemberSummaries(summaries);
+          try {
+            setChurchAreas(await fetchChurchAreas());
+          } catch (areaError) {
+            console.error('Could not load church areas:', areaError);
+            setChurchAreas([]);
+          }
         }
       } catch (err) {
         console.error('Error loading user session data:', err);
@@ -435,10 +457,59 @@ export default function App() {
     setIsSavingMemberName(true);
     try {
       await saveMemberDisplayName(user.uid, fullName);
+      setAccountDisplayName(fullName);
       setMemberNameRequired(false);
       showToast('Tu nombre quedó registrado para el administrador.');
     } finally {
       setIsSavingMemberName(false);
+    }
+  };
+
+  const handleSaveAccountName = async (nextName: string) => {
+    if (!user || !nextName.trim()) return;
+    const cleaned = nextName.trim().replace(/\\s+/g, ' ');
+    if (cleaned.length > 80) {
+      showToast('El nombre no puede superar 80 caracteres.');
+      return;
+    }
+    setIsSavingAccountName(true);
+    try {
+      await saveAccountDisplayName(user.uid, cleaned, isAdmin);
+      setAccountDisplayName(cleaned);
+      showToast('Nombre actualizado correctamente.');
+    } catch (error) {
+      console.error('Could not update account name:', error);
+      showToast('No se pudo guardar el nombre. Intenta nuevamente.');
+    } finally {
+      setIsSavingAccountName(false);
+    }
+  };
+
+  const handleCreateChurchArea = async (name: string) => {
+    if (!user || !isAdmin) return;
+    const area = { id: generateSafeId('area'), name: name.trim(), leaderUid: '' };
+    try {
+      const saved = await saveChurchArea(area);
+      setChurchAreas((current) => [...current.filter((item) => item.id !== saved.id), saved].sort((a, b) => a.name.localeCompare(b.name, 'es')));
+      showToast('Área creada correctamente.');
+    } catch (error) {
+      console.error('Could not create church area:', error);
+      showToast('No se pudo crear el área. Firebase debe tener activas las reglas de áreas.');
+      throw error;
+    }
+  };
+
+  const handleAssignAreaLeader = async (areaId: string, leaderUid: string) => {
+    if (!isAdmin) return;
+    const current = churchAreas.find((area) => area.id === areaId);
+    if (!current) return;
+    try {
+      const saved = await saveChurchArea({ ...current, leaderUid });
+      setChurchAreas((items) => items.map((area) => area.id === saved.id ? saved : area));
+      showToast(leaderUid ? 'Encargado asignado.' : 'Encargado retirado.');
+    } catch (error) {
+      console.error('Could not assign church area leader:', error);
+      showToast('No se pudo guardar el encargado. Firebase debe tener activas las reglas de áreas.');
     }
   };
 
@@ -958,7 +1029,7 @@ export default function App() {
   };
 
   const userDisplayLabel = user
-    ? user.displayName || user.email?.split('@')[0] || 'Mi cuenta'
+    ? accountDisplayName || user.displayName || user.email?.split('@')[0] || 'Mi cuenta'
     : demoRole === 'admin'
       ? 'Administrador'
       : demoRole === 'member'
@@ -973,6 +1044,15 @@ export default function App() {
           setActiveTab(tab);
           if (tab === 'members' && isAdmin) {
             void refreshMembersOverview();
+          }
+          if (tab === 'settings' && isAdmin) {
+            void fetchChurchAreas().then(setChurchAreas).catch((error) => {
+              console.error('Could not refresh church areas:', error);
+              showToast('No se pudieron cargar las áreas. Revisa las reglas de Firebase.');
+            });
+            void fetchGroupMembers().then(setGroupMembers).catch((error) => {
+              console.error('Could not refresh members for church areas:', error);
+            });
           }
         }}
         isAuthenticated={isAuthenticated && !memberPaused}
@@ -1094,6 +1174,19 @@ export default function App() {
                   setSelectedDayNumber(dayNumber);
                   setActiveTab('reader');
                 }}
+              />
+            )}
+
+            {safeTab === 'settings' && (
+              <SettingsView
+                isAdmin={isAdmin}
+                currentName={accountDisplayName || userDisplayLabel || ''}
+                isSavingName={isSavingAccountName}
+                onSaveName={handleSaveAccountName}
+                areas={churchAreas}
+                members={groupMembers}
+                onCreateArea={handleCreateChurchArea}
+                onAssignAreaLeader={handleAssignAreaLeader}
               />
             )}
 
