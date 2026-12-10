@@ -310,6 +310,32 @@ export async function fetchChurchAreaForLeader(uid: string): Promise<ChurchArea 
   }
 }
 
+export function subscribeChurchArea(
+  areaId: string,
+  onUpdate: (area: ChurchArea) => void,
+  onError: (error: Error) => void
+): () => void {
+  const safeAreaId = sanitizeId(areaId, 'area');
+  return onSnapshot(
+    doc(db, 'churchAreas', safeAreaId),
+    (areaDoc) => {
+      if (!areaDoc.exists()) return;
+      const data = areaDoc.data();
+      const createdMs = toMillis(data.createdAt);
+      const updatedMs = toMillis(data.updatedAt);
+      onUpdate({
+        id: areaDoc.id,
+        name: clampText(data.name, 80, 'Área'),
+        leaderUid: clampText(data.leaderUid, 128, ''),
+        assignedDevotionalId: clampText(data.assignedDevotionalId, 128, ''),
+        createdAtIso: createdMs ? new Date(createdMs).toISOString() : undefined,
+        updatedAtIso: updatedMs ? new Date(updatedMs).toISOString() : undefined,
+      });
+    },
+    onError
+  );
+}
+
 export async function saveChurchAreaDevotional(areaId: string, devotionalId: string): Promise<void> {
   const safeAreaId = sanitizeId(areaId, 'area');
   const safeDevotionalId = devotionalId ? sanitizeId(devotionalId, 'plan') : '';
