@@ -330,7 +330,7 @@ export default function App() {
         if (shouldTriggerReminder(plan, now, firedReminderKeysRef.current)) {
           firedReminderKeysRef.current.add(getReminderMinuteKey(plan.id, now));
           const nextDay = getNextPendingDay(plan);
-          const title = `Senda · ${plan.title}`;
+          const title = `Fuego Nuevo · ${plan.title}`;
           const body = `${plan.reminder.customMessage} (${nextDay.keyVerseRef})`;
           setLastNotificationPreview({ title, body });
           showToast(`${title}: ${body}`);
@@ -861,7 +861,7 @@ export default function App() {
   const handleTestPushNotification = async (plan: DevotionalPlan | null) => {
     const target = plan || activePlan;
     const nextDay = target ? getNextPendingDay(target) : null;
-    const title = target ? `Senda · ${target.title}` : 'Senda · Recordatorio diario';
+    const title = target ? `Fuego Nuevo · ${target.title}` : 'Fuego Nuevo · Recordatorio diario';
     const body =
       target && nextDay
         ? `${target.reminder.customMessage} — "${nextDay.keyVerseText}" (${nextDay.keyVerseRef})`
@@ -1030,7 +1030,7 @@ export default function App() {
 
       <footer className="border-t border-[#E6E0D6] py-6 px-4 sm:px-6 text-xs text-[#6B655E]">
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
-          <span>Senda · Devocionales semanales para tu grupo</span>
+          <span>Fuego Nuevo · Devocionales semanales para tu grupo</span>
           <span>Lectura serena, versículos destacados y seguimiento personal</span>
         </div>
       </footer>
