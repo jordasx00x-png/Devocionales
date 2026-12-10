@@ -253,6 +253,7 @@ export async function fetchChurchAreas(): Promise<ChurchArea[]> {
         id: areaDoc.id,
         name: clampText(data.name, 80, 'Área'),
         leaderUid: clampText(data.leaderUid, 128, ''),
+        assignedDevotionalId: clampText(data.assignedDevotionalId, 128, ''),
         createdAtIso: createdMs ? new Date(createdMs).toISOString() : undefined,
         updatedAtIso: updatedMs ? new Date(updatedMs).toISOString() : undefined,
       };
@@ -284,6 +285,41 @@ export async function saveChurchArea(area: Pick<ChurchArea, 'id' | 'name' | 'lea
     return { id: safeId, name, leaderUid };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchChurchAreaForLeader(uid: string): Promise<ChurchArea | null> {
+  const safeUid = sanitizeId(uid, 'user');
+  try {
+    const snap = await getDocs(query(collection(db, 'churchAreas'), where('leaderUid', '==', safeUid), limit(1)));
+    const areaDoc = snap.docs[0];
+    if (!areaDoc) return null;
+    const data = areaDoc.data();
+    const createdMs = toMillis(data.createdAt);
+    const updatedMs = toMillis(data.updatedAt);
+    return {
+      id: areaDoc.id,
+      name: clampText(data.name, 80, 'Área'),
+      leaderUid: safeUid,
+      assignedDevotionalId: clampText(data.assignedDevotionalId, 128, ''),
+      createdAtIso: createdMs ? new Date(createdMs).toISOString() : undefined,
+      updatedAtIso: updatedMs ? new Date(updatedMs).toISOString() : undefined,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'churchAreas');
+  }
+}
+
+export async function saveChurchAreaDevotional(areaId: string, devotionalId: string): Promise<void> {
+  const safeAreaId = sanitizeId(areaId, 'area');
+  const safeDevotionalId = devotionalId ? sanitizeId(devotionalId, 'plan') : '';
+  try {
+    await updateDoc(doc(db, 'churchAreas', safeAreaId), {
+      assignedDevotionalId: safeDevotionalId,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `churchAreas/${safeAreaId}`);
   }
 }
 
