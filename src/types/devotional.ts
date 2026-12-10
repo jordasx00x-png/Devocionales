@@ -121,6 +121,7 @@ export interface GroupMemberRecord {
   displayName: string;
   active: boolean;
   role: 'member';
+  areaId?: string;
   joinedAtIso?: string;
   updatedAtIso?: string;
 }
