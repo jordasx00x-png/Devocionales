@@ -1,10 +1,9 @@
-const CACHE_NAME = 'senda-shell-v1';
-const APP_SHELL = ['/', '/manifest.webmanifest', '/icons/senda.svg'];
+const CACHE_NAME = 'senda-shell-v2';
+const APP_BASE = new URL(self.registration.scope).pathname;
+const APP_SHELL = [APP_BASE, `${APP_BASE}manifest.webmanifest`, `${APP_BASE}icons/senda.svg`];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL))
-  );
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)));
   self.skipWaiting();
 });
 
@@ -24,7 +23,12 @@ self.addEventListener('fetch', (event) => {
   const request = event.request;
   const url = new URL(request.url);
 
-  if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
+  if (
+    request.method !== 'GET' ||
+    url.origin !== self.location.origin ||
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith(`${APP_BASE}api/`)
+  ) {
     return;
   }
 
@@ -34,16 +38,16 @@ self.addEventListener('fetch', (event) => {
         .then((response) => {
           if (response.ok) {
             const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put('/', copy));
+            caches.open(CACHE_NAME).then((cache) => cache.put(APP_BASE, copy));
           }
           return response;
         })
-        .catch(async () => (await caches.match(request)) || (await caches.match('/')))
+        .catch(async () => (await caches.match(request)) || (await caches.match(APP_BASE))
     );
     return;
   }
 
-  if (/\.(?:js|css|svg|png|webp|jpg|jpeg|ico|woff2?)$/i.test(url.pathname) || url.pathname === '/manifest.webmanifest') {
+  if (/\.(?:js|css|svg|png|webp|jpg|jpeg|ico|woff2?)$/i.test(url.pathname) || url.pathname.endsWith('/manifest.webmanifest')) {
     event.respondWith(
       caches.match(request).then((cached) => {
         if (cached) return cached;
@@ -61,7 +65,7 @@ self.addEventListener('fetch', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+  const targetUrl = (event.notification.data && event.notification.data.url) || APP_BASE;
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {

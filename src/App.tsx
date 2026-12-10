@@ -371,7 +371,7 @@ export default function App() {
 
   const handleSignOut = async () => {
     if (demoRole) {
-      window.location.href = '/';
+      window.location.href = import.meta.env.BASE_URL;
       return;
     }
     await signOut(auth);
