@@ -11,6 +11,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { SEED_PLANS } from '../data/seedPlans';
@@ -224,10 +225,25 @@ export async function checkUserAdminDoc(uid: string): Promise<boolean> {
   }
 }
 
+export async function saveMemberDisplayName(uid: string, displayName: string): Promise<void> {
+  const safeUid = sanitizeId(uid, 'user');
+  const safeDisplayName = clampText(displayName, 80, 'Miembro');
+
+  try {
+    const batch = writeBatch(db);
+    const patch = { displayName: safeDisplayName, updatedAt: serverTimestamp() };
+    batch.update(doc(db, 'members', safeUid), patch);
+    batch.update(doc(db, 'users', safeUid), patch);
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `members/${safeUid}`);
+  }
+}
+
 export async function ensureUserProfileAndMembership(
   user: User,
   isAdmin: boolean
-): Promise<{ active: boolean }> {
+): Promise<{ active: boolean; needsName: boolean }> {
   const userPath = `users/${user.uid}`;
   const displayName = clampText(user.displayName || user.email?.split('@')[0], 80, 'Miembro');
   const email = clampText(user.email, 120, 'miembro@senda.app');
@@ -245,7 +261,6 @@ export async function ensureUserProfileAndMembership(
       });
     } else {
       await updateDoc(userRef, {
-        displayName,
         email,
         updatedAt: serverTimestamp(),
       });
@@ -255,7 +270,7 @@ export async function ensureUserProfileAndMembership(
   }
 
   if (isAdmin) {
-    return { active: true };
+    return { active: true, needsName: false };
   }
 
   const memberPath = `members/${user.uid}`;
@@ -271,16 +286,10 @@ export async function ensureUserProfileAndMembership(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      return { active: true };
+      return { active: true, needsName: true };
     }
     const existing = memberSnap.data();
-    if (existing.displayName !== displayName) {
-      await updateDoc(memberRef, {
-        displayName,
-        updatedAt: serverTimestamp(),
-      });
-    }
-    return { active: Boolean(existing.active) };
+    return { active: Boolean(existing.active), needsName: false };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, memberPath);
   }
