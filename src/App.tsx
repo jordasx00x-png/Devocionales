@@ -232,7 +232,9 @@ export default function App() {
         const [devotionalResult, progressResult, reflectionResult, verseResult] = await Promise.allSettled([
           fetchGroupDevotionals(adminFlag, nextUser),
           fetchMemberProgressMap(nextUser.uid),
-          fetchMemberPrivateReflectionsMap(nextUser.uid),
+          adminFlag
+            ? Promise.resolve({} as Record<string, MemberPrivateReflections>)
+            : fetchMemberPrivateReflectionsMap(nextUser.uid),
           fetchUserCustomVerses(nextUser.uid),
         ]);
         let groupSyncFailed = false;
