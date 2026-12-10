@@ -28,6 +28,7 @@ import {
   deleteGroupDevotional,
   ensureUserProfileAndMembership,
   fetchGroupDevotionals,
+  subscribeGroupDevotionals,
   fetchGroupMembers,
   fetchMemberPrivateReflectionsMap,
   fetchMemberProgressMap,
@@ -235,6 +236,7 @@ export default function App() {
           fetchUserCustomVerses(nextUser.uid),
         ]);
         let hadPartialSyncError = false;
+        let groupSyncFailed = false;
 
         if (devotionalResult.status === 'fulfilled' && devotionalResult.value.length > 0) {
           setGroupDevotionals(devotionalResult.value);
@@ -243,6 +245,7 @@ export default function App() {
         } else {
           if (devotionalResult.status === 'rejected') {
             hadPartialSyncError = true;
+            groupSyncFailed = true;
             console.error('Could not load group devotionals from Firestore:', devotionalResult.reason);
           }
           const cached = loadPersistedGroupDevotionals();
@@ -267,7 +270,9 @@ export default function App() {
           console.error('Could not load personal verses from Firestore:', verseResult.reason);
         }
         if (hadPartialSyncError) {
-          showToast('Algunos datos no se sincronizaron. Los devocionales cargados desde la nube sí están actualizados.');
+          showToast(groupSyncFailed
+            ? 'No se pudieron cargar los devocionales de Firebase. Se muestra la última copia guardada.'
+            : 'Algunos datos personales no se sincronizaron. Los devocionales sí se cargaron desde Firebase.');
         }
 
         setActiveTab((curr) => {
@@ -296,6 +301,20 @@ export default function App() {
 
     return unsubscribe;
   }, [demoRole, showToast]);
+
+  // Keep group devotional content current across the admin and member accounts.
+  useEffect(() => {
+    if (!authReady || !user || memberPaused || demoRole) return;
+    return subscribeGroupDevotionals(
+      isAdmin,
+      (items) => {
+        setGroupDevotionals(items);
+        savePersistedGroupDevotionals(items);
+        setActivePlanId((current) => current || items[0]?.id || null);
+      },
+      () => showToast('No se pudo mantener la sincronización en vivo con Firebase. Se conserva la última copia disponible.')
+    );
+  }, [authReady, demoRole, isAdmin, memberPaused, showToast, user]);
 
   // Continuously guarantee that created devotionals are preserved in local storage
   useEffect(() => {
