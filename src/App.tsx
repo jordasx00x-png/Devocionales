@@ -467,7 +467,7 @@ export default function App() {
 
   const handleSaveAccountName = async (nextName: string) => {
     if (!user || !nextName.trim()) return;
-    const cleaned = nextName.trim().replace(/\\s+/g, ' ');
+    const cleaned = nextName.trim().replace(/\s+/g, ' ');
     if (cleaned.length > 80) {
       showToast('El nombre no puede superar 80 caracteres.');
       return;
