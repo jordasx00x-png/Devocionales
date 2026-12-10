@@ -12,7 +12,7 @@ export async function registerReminderServiceWorker(): Promise<ServiceWorkerRegi
     return null;
   }
   try {
-    const registration = await navigator.serviceWorker.register('/sw.js');
+    const registration = await navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL });
     return registration;
   } catch {
     return null;
@@ -57,13 +57,13 @@ export async function dispatchDevotionalPushNotification(params: {
     tag: `senda-reminder-${params.planId}`,
     data: {
       planId: params.planId,
-      url: '/?view=reader',
+      url: `${new URL(import.meta.env.BASE_URL, window.location.origin).toString()}?view=reader`,
     },
   };
 
   try {
     if ('serviceWorker' in navigator) {
-      const reg = await navigator.serviceWorker.getRegistration('/sw.js');
+      const reg = await navigator.serviceWorker.getRegistration(`${import.meta.env.BASE_URL}sw.js`);
       if (reg && 'showNotification' in reg) {
         await reg.showNotification(params.title, options);
         return { deliveredViaBrowser: true };
