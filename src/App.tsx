@@ -228,27 +228,47 @@ export default function App() {
         }
 
         setMemberPaused(false);
-        const [devotionals, myProgress, myReflections, myVerses] = await Promise.all([
+        const [devotionalResult, progressResult, reflectionResult, verseResult] = await Promise.allSettled([
           fetchGroupDevotionals(adminFlag, nextUser),
           fetchMemberProgressMap(nextUser.uid),
           fetchMemberPrivateReflectionsMap(nextUser.uid),
           fetchUserCustomVerses(nextUser.uid),
         ]);
+        let hadPartialSyncError = false;
 
-        if (devotionals && devotionals.length > 0) {
-          setGroupDevotionals(devotionals);
-          savePersistedGroupDevotionals(devotionals);
-          setActivePlanId((curr) => curr || devotionals[0]?.id || null);
+        if (devotionalResult.status === 'fulfilled' && devotionalResult.value.length > 0) {
+          setGroupDevotionals(devotionalResult.value);
+          savePersistedGroupDevotionals(devotionalResult.value);
+          setActivePlanId((curr) => curr || devotionalResult.value[0]?.id || null);
         } else {
+          if (devotionalResult.status === 'rejected') {
+            hadPartialSyncError = true;
+            console.error('Could not load group devotionals from Firestore:', devotionalResult.reason);
+          }
           const cached = loadPersistedGroupDevotionals();
           const visible = adminFlag ? cached : cached.filter((p) => p.published);
           setGroupDevotionals(visible);
           setActivePlanId((curr) => curr || visible[0]?.id || null);
         }
 
-        setMemberProgressMap(myProgress);
-        setMemberPrivateReflectionsMap(myReflections);
-        setCustomVerses(myVerses);
+        if (progressResult.status === 'fulfilled') setMemberProgressMap(progressResult.value);
+        else {
+          hadPartialSyncError = true;
+          console.error('Could not load member progress from Firestore:', progressResult.reason);
+        }
+        if (reflectionResult.status === 'fulfilled') setMemberPrivateReflectionsMap(reflectionResult.value);
+        else {
+          hadPartialSyncError = true;
+          console.error('Could not load private reflections from Firestore:', reflectionResult.reason);
+        }
+        if (verseResult.status === 'fulfilled') setCustomVerses(verseResult.value);
+        else {
+          hadPartialSyncError = true;
+          console.error('Could not load personal verses from Firestore:', verseResult.reason);
+        }
+        if (hadPartialSyncError) {
+          showToast('Algunos datos no se sincronizaron. Los devocionales cargados desde la nube sí están actualizados.');
+        }
 
         setActiveTab((curr) => {
           if (adminFlag) {
@@ -600,7 +620,10 @@ export default function App() {
         );
         contentSaveTimerRef.current = window.setTimeout(() => {
           void saveGroupDevotional(user, mergedSnapshot, updatedDevotional.published).catch(
-            (err) => console.error('Error saving devotional content:', err)
+            (err) => {
+              console.error('Error saving devotional content:', err);
+              showToast('No se pudo sincronizar el cambio con Firebase. El miembro seguirá viendo la última versión guardada en la nube.');
+            }
           );
         }, 1100);
       }
