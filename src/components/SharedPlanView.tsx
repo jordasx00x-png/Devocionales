@@ -55,7 +55,7 @@ export function SharedPlanView({
           className="inline-flex items-center gap-1.5 text-xs font-medium text-[#6B655E] hover:text-[#1C1917]"
         >
           <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Volver a Senda</span>
+          <span>Volver a Fuego Nuevo</span>
         </button>
 
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6">

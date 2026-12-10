@@ -657,7 +657,7 @@ export function buildSharedPlanPayload(
   return {
     shareId: sanitizeId(shareId, 'share'),
     ownerId: sanitizeId(ownerId, 'user'),
-    authorName: clampText(authorName, 80, 'Lector de Senda') || 'Lector de Senda',
+    authorName: clampText(authorName, 80, 'Lector de Fuego Nuevo') || 'Lector de Fuego Nuevo',
     title: clampText(plan.title, BLUEPRINT_LIMITS.titleMax, 'Plan devocional'),
     subtitle: clampText(plan.subtitle, BLUEPRINT_LIMITS.subtitleMax, ''),
     theme: clampText(plan.theme, BLUEPRINT_LIMITS.themeMax, 'Devocional'),
