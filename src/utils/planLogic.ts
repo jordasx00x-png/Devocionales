@@ -294,6 +294,7 @@ export function normalizeDay(day: Partial<DevotionalDay>, index: number): Devoti
     highlightTone: tone,
     personalNote: clampText(day.personalNote, BLUEPRINT_LIMITS.personalNoteMax, ''),
     quizAnswers: normalizeQuizAnswers(day.quizAnswers),
+    reflectionCompleted: Boolean(day.reflectionCompleted),
     reflectionAnswers: normalizeReflectionAnswers(day.reflectionAnswers),
   };
 }
@@ -400,6 +401,7 @@ export function extractMemberProgressPayload(
       highlightTone: tone,
       personalNote: clampText(d.personalNote, BLUEPRINT_LIMITS.personalNoteMax, ''),
       quizAnswers: normalizeQuizAnswers(d.quizAnswers),
+      reflectionCompleted: d.questions.length > 0 && d.questions.every((_, questionIndex) => Boolean(d.reflectionAnswers?.[questionIndex]?.trim())),
     };
   });
   const completedCount = days.filter((d) => d.completed).length;
@@ -475,6 +477,7 @@ export function mergeGroupDevotionalWithProgress(
       highlightTone: tone,
       personalNote: clampText(userState?.personalNote, BLUEPRINT_LIMITS.personalNoteMax, ''),
       quizAnswers: normalizeQuizAnswers(userState?.quizAnswers),
+      reflectionCompleted: Boolean(userState?.reflectionCompleted),
       reflectionAnswers: userReflections,
     };
   });
