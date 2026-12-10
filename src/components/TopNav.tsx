@@ -22,6 +22,14 @@ const ADMIN_NAV_ITEMS: Array<{ id: AppTab; label: string; mobileLabel: string }>
   { id: 'reminders', label: 'Recordatorios', mobileLabel: 'Avisos' },
 ];
 
+const AREA_LEADER_NAV_ITEMS: Array<{ id: AppTab; label: string; mobileLabel: string }> = [
+  { id: 'library', label: 'Devocional del área', mobileLabel: 'Devocional' },
+  { id: 'reader', label: 'Mi lectura', mobileLabel: 'Lectura' },
+  { id: 'members', label: 'Seguimiento', mobileLabel: 'Seguimiento' },
+  { id: 'settings', label: 'Configuración', mobileLabel: 'Ajustes' },
+  { id: 'reminders', label: 'Recordatorios', mobileLabel: 'Avisos' },
+];
+
 const MEMBER_NAV_ITEMS: Array<{ id: AppTab; label: string; mobileLabel: string }> = [
   { id: 'library', label: 'Devocionales', mobileLabel: 'Devocionales' },
   { id: 'reader', label: 'Lectura de hoy', mobileLabel: 'Lectura' },
@@ -41,7 +49,7 @@ export function TopNav({
   onSignIn,
   onSignOut,
 }: TopNavProps) {
-  const navItems = isAuthenticated ? (isAdmin ? ADMIN_NAV_ITEMS : MEMBER_NAV_ITEMS) : [];
+  const navItems = isAuthenticated ? (isAdmin ? ADMIN_NAV_ITEMS : isAreaLeader ? AREA_LEADER_NAV_ITEMS : MEMBER_NAV_ITEMS) : [];
   const defaultTab: AppTab = isAdmin ? 'create' : 'library';
 
   return (
