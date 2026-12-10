@@ -50,7 +50,7 @@ export function TopNav({
             onClick={() => isAuthenticated && onSelectTab(defaultTab)}
             className="font-editorial text-2xl font-medium tracking-tight text-[#1C1917] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#234232]"
           >
-            Senda
+            Fuego Nuevo
           </button>
           {isAuthenticated && (
             <span className="hidden sm:inline text-xs text-[#6B655E] whitespace-nowrap">
