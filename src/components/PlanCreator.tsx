@@ -284,7 +284,7 @@ export function PlanCreator({
           <div className="relative flex-1 min-h-[280px] rounded-xl overflow-hidden border border-[#E6E0D6] bg-[#EFEAE0]">
             {!imageError ? (
               <img
-                src="/src/assets/images/hero_devotional_still_life_1796836719255.jpg"
+                src={`${import.meta.env.BASE_URL}src/assets/images/hero_devotional_still_life_1796836719255.jpg`}
                 alt="Biblia abierta sobre piedra cálida junto a una libreta y una rama de olivo bajo luz suave de mañana"
                 referrerPolicy="no-referrer"
                 onError={() => setImageError(true)}
