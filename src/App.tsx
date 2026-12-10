@@ -364,7 +364,17 @@ export default function App() {
       }
       if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
         console.error('Auth sign-in error:', code || err);
-        showToast('No se pudo completar el inicio de sesión.');
+        const authErrorMessages: Record<string, string> = {
+          'auth/unauthorized-domain':
+            'Firebase no autoriza este sitio. En Authentication > Settings > Authorized domains agrega jordasx00x-png.github.io, sin https ni /Devocionales.',
+          'auth/operation-not-allowed':
+            'El acceso con Google está desactivado. Actívalo en Firebase > Authentication > Sign-in method.',
+          'auth/invalid-oauth-client-id':
+            'La configuración OAuth de Google no coincide con la de Firebase. Revisa el proveedor Google en Authentication.',
+          'auth/network-request-failed':
+            'No se pudo conectar con Firebase. Revisa tu conexión e inténtalo de nuevo.',
+        };
+        showToast(authErrorMessages[code] || `No se pudo iniciar sesión (${code || 'error desconocido'}).`);
       }
     }
   };
