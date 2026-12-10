@@ -493,12 +493,14 @@ function hydrateGroupDevotional(id: string, data: Record<string, unknown>): Grou
 
 export async function fetchGroupDevotionals(
   isAdmin: boolean,
-  adminUser?: User | null
+  adminUser?: User | null,
+  isAreaLeader = false,
+  assignedPlanId = ''
 ): Promise<GroupDevotional[]> {
   const path = 'groupDevotionals';
   const deletedIds = getDeletedPlanIds();
   try {
-    const q = isAdmin
+    const q = isAdmin || isAreaLeader
       ? query(collection(db, path), limit(50))
       : query(collection(db, path), where('published', '==', true), limit(50));
     const snap = await getDocs(q);
@@ -513,6 +515,12 @@ export async function fetchGroupDevotionals(
       });
     rows.sort((a, b) => b.updatedMs - a.updatedMs);
     const firestorePlans = rows.map((r) => r.item);
+    if (assignedPlanId && !firestorePlans.some((plan) => plan.id === assignedPlanId)) {
+      const assignedSnap = await getDoc(doc(db, path, sanitizeId(assignedPlanId, 'plan')));
+      if (assignedSnap.exists()) {
+        firestorePlans.push(hydrateGroupDevotional(assignedSnap.id, assignedSnap.data() as Record<string, unknown>));
+      }
+    }
 
     if (firestorePlans.length > 0) {
       savePersistedGroupDevotionals(firestorePlans);
@@ -547,7 +555,7 @@ export async function fetchGroupDevotionals(
           );
         }
       }
-      return isAdmin ? cached : cached.filter((p) => p.published);
+      return isAdmin || isAreaLeader ? cached : cached.filter((p) => p.published);
     }
 
     return [];
@@ -559,11 +567,12 @@ export async function fetchGroupDevotionals(
 
 export function subscribeGroupDevotionals(
   isAdmin: boolean,
+  isAreaLeader: boolean,
   onUpdate: (items: GroupDevotional[]) => void,
   onError: (error: Error) => void
 ): () => void {
   const path = 'groupDevotionals';
-  const q = isAdmin
+  const q = isAdmin || isAreaLeader
     ? query(collection(db, path), limit(50))
     : query(collection(db, path), where('published', '==', true), limit(50));
 
@@ -820,10 +829,12 @@ export async function saveMemberProgress(
   }
 }
 
-export async function fetchGroupMembers(): Promise<GroupMemberRecord[]> {
+export async function fetchGroupMembers(areaId = ''): Promise<GroupMemberRecord[]> {
   const path = 'members';
   try {
-    const q = query(collection(db, path), limit(100));
+    const q = areaId
+      ? query(collection(db, path), where('areaId', '==', areaId), limit(100))
+      : query(collection(db, path), limit(100));
     const snap = await getDocs(q);
     const rows = snap.docs.map((d) => {
       const data = d.data();
