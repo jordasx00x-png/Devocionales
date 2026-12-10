@@ -478,6 +478,7 @@ function hydrateMemberProgress(
       highlightTone: tone,
       personalNote: clampText(rec.personalNote, BLUEPRINT_LIMITS.personalNoteMax, ''),
       quizAnswers: normalizeQuizAnswers(rec.quizAnswers),
+      reflectionCompleted: Boolean(rec.reflectionCompleted),
     };
   });
 
