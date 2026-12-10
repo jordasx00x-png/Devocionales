@@ -795,7 +795,7 @@ export default function App() {
   ) => {
     if (!activePlan) return;
     const isTypingOnly =
-      'personalNote' in patch && !('completed' in patch) && !('highlighted' in patch);
+      ('personalNote' in patch || 'reflectionAnswers' in patch) && !('completed' in patch) && !('highlighted' in patch);
     persistOwnProgress(
       activePlan,
       (currentPlan) => {
@@ -808,7 +808,7 @@ export default function App() {
           currentPlan.id
         );
       },
-      isTypingOnly ? 1100 : 0
+      isTypingOnly ? ('reflectionAnswers' in patch ? 700 : 1100) : 0
     );
   };
 
