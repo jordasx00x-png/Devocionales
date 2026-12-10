@@ -505,7 +505,7 @@ export async function fetchGroupDevotionals(
       : query(collection(db, path), where('published', '==', true), limit(50));
     const snap = await getDocs(q);
     const rows = snap.docs
-      .filter((d) => !deletedIds.has(d.id))
+      .filter((d) => !isAdmin || !deletedIds.has(d.id))
       .map((d) => {
         const data = d.data() as Record<string, unknown>;
         return {
@@ -523,6 +523,10 @@ export async function fetchGroupDevotionals(
     }
 
     if (firestorePlans.length > 0) {
+      if (!isAdmin) {
+        savePersistedGroupDevotionals(firestorePlans);
+        return firestorePlans;
+      }
       savePersistedGroupDevotionals(firestorePlans);
       // Merge with any locally created plans that haven't been deleted
       const cached = loadPersistedGroupDevotionals();
@@ -546,7 +550,7 @@ export async function fetchGroupDevotionals(
 
     // If Firestore has 0 documents (e.g. initial setup)
     const cached = loadPersistedGroupDevotionals();
-    if (cached.length > 0) {
+    if (cached.length > 0 && isAdmin) {
       // If admin is logged in and Firestore is empty, auto-seed to Firestore
       if (isAdmin && adminUser) {
         for (const plan of cached) {
@@ -555,7 +559,7 @@ export async function fetchGroupDevotionals(
           );
         }
       }
-      return isAdmin || isAreaLeader ? cached : cached.filter((p) => p.published);
+      return cached;
     }
 
     return [];
