@@ -111,6 +111,7 @@ export interface ChurchArea {
   id: string;
   name: string;
   leaderUid: string;
+  assignedDevotionalId?: string;
   createdAtIso?: string;
   updatedAtIso?: string;
 }
