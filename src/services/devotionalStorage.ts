@@ -7,6 +7,7 @@ import {
   getDocs,
   limit,
   query,
+  onSnapshot,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -390,6 +391,41 @@ export async function fetchGroupDevotionals(
     console.error('Firestore fetchGroupDevotionals failed:', error);
     throw error;
   }
+}
+
+export function subscribeGroupDevotionals(
+  isAdmin: boolean,
+  onUpdate: (items: GroupDevotional[]) => void,
+  onError: (error: Error) => void
+): () => void {
+  const path = 'groupDevotionals';
+  const q = isAdmin
+    ? query(collection(db, path), limit(50))
+    : query(collection(db, path), where('published', '==', true), limit(50));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      // An empty offline cache must not replace the last known local list.
+      if (snap.metadata.fromCache && snap.empty) return;
+      const deletedIds = getDeletedPlanIds();
+      const rows = snap.docs
+        .filter((d) => !deletedIds.has(d.id))
+        .map((d) => {
+          const data = d.data() as Record<string, unknown>;
+          return {
+            updatedMs: toMillis(data.updatedAt) || toMillis(data.createdAt),
+            item: hydrateGroupDevotional(d.id, data),
+          };
+        });
+      rows.sort((a, b) => b.updatedMs - a.updatedMs);
+      onUpdate(rows.map((row) => row.item));
+    },
+    (error) => {
+      console.error('Live Firestore group devotional subscription failed:', error);
+      onError(error);
+    }
+  );
 }
 
 export async function saveGroupDevotional(
