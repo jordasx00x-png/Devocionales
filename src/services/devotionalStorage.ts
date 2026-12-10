@@ -17,6 +17,7 @@ import {
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { SEED_PLANS } from '../data/seedPlans';
 import type {
+  ChurchArea,
   DevotionalPlan,
   GroupDevotional,
   GroupMemberRecord,
@@ -226,6 +227,66 @@ export async function checkUserAdminDoc(uid: string): Promise<boolean> {
   }
 }
 
+export async function saveAccountDisplayName(uid: string, displayName: string, isAdmin: boolean): Promise<void> {
+  const safeUid = sanitizeId(uid, 'user');
+  const safeDisplayName = clampText(displayName, 80, 'Miembro');
+  const batch = writeBatch(db);
+  const patch = { displayName: safeDisplayName, updatedAt: serverTimestamp() };
+  batch.update(doc(db, 'users', safeUid), patch);
+  if (!isAdmin) batch.update(doc(db, 'members', safeUid), patch);
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${safeUid}`);
+  }
+}
+
+export async function fetchChurchAreas(): Promise<ChurchArea[]> {
+  const path = 'churchAreas';
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(100)));
+    return snap.docs.map((areaDoc) => {
+      const data = areaDoc.data();
+      const createdMs = toMillis(data.createdAt);
+      const updatedMs = toMillis(data.updatedAt);
+      return {
+        id: areaDoc.id,
+        name: clampText(data.name, 80, 'Área'),
+        leaderUid: clampText(data.leaderUid, 128, ''),
+        createdAtIso: createdMs ? new Date(createdMs).toISOString() : undefined,
+        updatedAtIso: updatedMs ? new Date(updatedMs).toISOString() : undefined,
+      };
+    }).sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveChurchArea(area: Pick<ChurchArea, 'id' | 'name' | 'leaderUid'>): Promise<ChurchArea> {
+  const safeId = sanitizeId(area.id, 'area');
+  const name = clampText(area.name, 80, '');
+  const leaderUid = clampText(area.leaderUid, 128, '');
+  const path = `churchAreas/${safeId}`;
+  const ref = doc(db, 'churchAreas', safeId);
+  try {
+    const existing = await getDoc(ref);
+    if (existing.exists()) {
+      await updateDoc(ref, { name, leaderUid, updatedAt: serverTimestamp() });
+    } else {
+      await setDoc(ref, {
+        id: safeId,
+        name,
+        leaderUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return { id: safeId, name, leaderUid };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export async function saveMemberDisplayName(uid: string, displayName: string): Promise<void> {
   const safeUid = sanitizeId(uid, 'user');
   const safeDisplayName = clampText(displayName, 80, 'Miembro');
@@ -244,11 +305,12 @@ export async function saveMemberDisplayName(uid: string, displayName: string): P
 export async function ensureUserProfileAndMembership(
   user: User,
   isAdmin: boolean
-): Promise<{ active: boolean; needsName: boolean }> {
+): Promise<{ active: boolean; needsName: boolean; displayName: string }> {
   const userPath = `users/${user.uid}`;
   const displayName = clampText(user.displayName || user.email?.split('@')[0], 80, 'Miembro');
   const email = clampText(user.email, 120, 'miembro@senda.app');
 
+  let currentDisplayName = displayName;
   try {
     const userRef = doc(db, 'users', user.uid);
     const userSnap = await getDoc(userRef);
@@ -261,6 +323,7 @@ export async function ensureUserProfileAndMembership(
         updatedAt: serverTimestamp(),
       });
     } else {
+      currentDisplayName = clampText(userSnap.data().displayName, 80, displayName) || displayName;
       await updateDoc(userRef, {
         email,
         updatedAt: serverTimestamp(),
@@ -271,7 +334,7 @@ export async function ensureUserProfileAndMembership(
   }
 
   if (isAdmin) {
-    return { active: true, needsName: false };
+    return { active: true, needsName: false, displayName: currentDisplayName };
   }
 
   const memberPath = `members/${user.uid}`;
@@ -287,10 +350,14 @@ export async function ensureUserProfileAndMembership(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      return { active: true, needsName: true };
+      return { active: true, needsName: true, displayName: currentDisplayName };
     }
     const existing = memberSnap.data();
-    return { active: Boolean(existing.active), needsName: false };
+    return {
+      active: Boolean(existing.active),
+      needsName: false,
+      displayName: clampText(existing.displayName, 80, currentDisplayName) || currentDisplayName,
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, memberPath);
   }
