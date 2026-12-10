@@ -47,6 +47,7 @@ import {
   saveMemberProgress,
   savePersistedGroupDevotionals,
   toggleMemberActive,
+  saveMemberDisplayName,
 } from './services/devotionalStorage';
 import {
   buildGroupDevotionalPayload,
@@ -71,6 +72,7 @@ import {
 } from './utils/notifications';
 import { TopNav } from './components/TopNav';
 import { AuthGate } from './components/AuthGate';
+import { MemberNameModal } from './components/MemberNameModal';
 import { PlanCreator } from './components/PlanCreator';
 import { PlanReader } from './components/PlanReader';
 import { PlanLibrary } from './components/PlanLibrary';
@@ -95,6 +97,8 @@ export default function App() {
   const [authReady, setAuthReady] = useState<boolean>(() => Boolean(demoRole));
   const [isAdmin, setIsAdmin] = useState<boolean>(() => demoRole === 'admin');
   const [memberPaused, setMemberPaused] = useState(false);
+  const [memberNameRequired, setMemberNameRequired] = useState(false);
+  const [isSavingMemberName, setIsSavingMemberName] = useState(false);
   const [isLoadingData, setIsLoadingData] = useState(false);
 
   const [groupDevotionals, setGroupDevotionals] = useState<GroupDevotional[]>(() =>
@@ -189,6 +193,7 @@ export default function App() {
 
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
+      setMemberNameRequired(false);
       if (!nextUser) {
         setIsAdmin(false);
         setMemberPaused(false);
@@ -211,6 +216,7 @@ export default function App() {
         setIsAdmin(adminFlag);
 
         const membership = await ensureUserProfileAndMembership(nextUser, adminFlag);
+        setMemberNameRequired(!adminFlag && membership.active && membership.needsName);
         if (!adminFlag && !membership.active) {
           setMemberPaused(true);
           const cached = loadPersistedGroupDevotionals();
@@ -376,6 +382,23 @@ export default function App() {
         };
         showToast(authErrorMessages[code] || `No se pudo iniciar sesión (${code || 'error desconocido'}).`);
       }
+    }
+  };
+
+  const handleSaveMemberName = async (firstName: string, lastName: string) => {
+    if (!user) return;
+    const fullName = `${firstName.trim()} ${lastName.trim()}`.replace(/\s+/g, ' ').trim();
+    if (fullName.length > 80) {
+      throw new Error('El nombre completo debe tener máximo 80 caracteres.');
+    }
+
+    setIsSavingMemberName(true);
+    try {
+      await saveMemberDisplayName(user.uid, fullName);
+      setMemberNameRequired(false);
+      showToast('Tu nombre quedó registrado para el administrador.');
+    } finally {
+      setIsSavingMemberName(false);
     }
   };
 
@@ -916,6 +939,13 @@ export default function App() {
         onSignIn={handleSignIn}
         onSignOut={handleSignOut}
       />
+
+      {memberNameRequired && user && (
+        <MemberNameModal
+          isSaving={isSavingMemberName}
+          onSubmit={handleSaveMemberName}
+        />
+      )}
 
       {bannerToast && (
         <div
