@@ -17,6 +17,7 @@ const ADMIN_NAV_ITEMS: Array<{ id: AppTab; label: string; mobileLabel: string }>
   { id: 'library', label: 'Devocionales', mobileLabel: 'Grupo' },
   { id: 'reader', label: 'Lector', mobileLabel: 'Lectura' },
   { id: 'members', label: 'Miembros', mobileLabel: 'Miembros' },
+  { id: 'settings', label: 'Configuración', mobileLabel: 'Ajustes' },
   { id: 'reminders', label: 'Recordatorios', mobileLabel: 'Avisos' },
 ];
 
@@ -25,6 +26,7 @@ const MEMBER_NAV_ITEMS: Array<{ id: AppTab; label: string; mobileLabel: string }
   { id: 'reader', label: 'Lectura de hoy', mobileLabel: 'Lectura' },
   { id: 'verses', label: 'Mis versículos', mobileLabel: 'Versículos' },
   { id: 'reminders', label: 'Recordatorios', mobileLabel: 'Avisos' },
+  { id: 'settings', label: 'Configuración', mobileLabel: 'Ajustes' },
 ];
 
 export function TopNav({
