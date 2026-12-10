@@ -42,6 +42,8 @@ export function SettingsView({
     try {
       await onCreateArea(cleaned);
       setAreaName('');
+    } catch {
+      // The parent shows the save error; keep the entered area name for retry.
     } finally {
       setIsCreatingArea(false);
     }
