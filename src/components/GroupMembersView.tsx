@@ -8,7 +8,9 @@ interface GroupMembersViewProps {
   devotionals: GroupDevotional[];
   isLoading: boolean;
   onRefresh: () => Promise<void>;
-  onToggleMemberActive: (uid: string, nextActive: boolean) => Promise<void>;
+  onToggleMemberActive?: (uid: string, nextActive: boolean) => Promise<void>;
+  title?: string;
+  description?: string;
 }
 
 export function GroupMembersView({
@@ -17,6 +19,8 @@ export function GroupMembersView({
   isLoading,
   onRefresh,
   onToggleMemberActive,
+  title = 'Miembros del grupo',
+  description = 'Revisa el avance de los miembros.',
 }: GroupMembersViewProps) {
   const publishedPlans = devotionals.filter((d) => d.published);
   const [selectedAudit, setSelectedAudit] = useState<{
@@ -30,10 +34,10 @@ export function GroupMembersView({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#E6E0D6] pb-6">
         <div className="space-y-1.5">
           <h1 className="font-editorial text-3xl sm:text-4xl font-medium text-[#1C1917]">
-            Miembros del grupo
+            {title}
           </h1>
           <p className="text-sm text-[#57534E]">
-            Revisa quiénes forman parte de tu grupo, su avance en los devocionales publicados y gestiona su acceso.
+            {description}
           </p>
         </div>
 
@@ -166,10 +170,10 @@ export function GroupMembersView({
                   )}
                 </div>
 
-                <div className="shrink-0 flex items-center">
+                {onToggleMemberActive && <div className="shrink-0 flex items-center">
                   <button
                     type="button"
-                    onClick={() => void onToggleMemberActive(member.uid, !member.active)}
+                    onClick={() => onToggleMemberActive && void onToggleMemberActive(member.uid, !member.active)}
                     className={`inline-flex items-center gap-2 px-4 py-2 min-h-[44px] text-xs sm:text-sm font-medium rounded-lg border transition-colors whitespace-nowrap ${
                       member.active
                         ? 'border-[#D8D0C3] bg-white text-[#57534E] hover:text-[#8C2D19] hover:border-[#ECCBC2]'
@@ -188,7 +192,7 @@ export function GroupMembersView({
                       </>
                     )}
                   </button>
-                </div>
+                </div>}
               </div>
             );
           })}
