@@ -497,11 +497,14 @@ service cloud.firestore {
           && isOwner(userId);
       }
 
-      // Private meditation answers: members keep them private from other members and leaders.
-      // The admin may read them only for the requested administrative review screen.
+      // Meditation answers: strictly blocked from other members and area leaders (encargados).
+      // Only the owner and the verified administrator may read them.
       match /privateReflections/{planId} {
-        allow get: if isValidId(userId) && isValidId(planId) && isOwner(userId);
-        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow get: if isValidId(userId) && isValidId(planId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (
+          (isOwner(userId) && resource.data.ownerId == request.auth.uid)
+          || (isAdmin() && resource.data.ownerId == userId)
+        );
         allow create: if isVerifiedUser()
           && isValidId(userId)
           && isValidId(planId)

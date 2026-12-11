@@ -89,19 +89,28 @@ export function normalizeReminder(input?: Partial<ReminderConfig>): ReminderConf
   };
 }
 
+function toArrayLike(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  if (raw && typeof raw === 'object') {
+    return Object.keys(raw as Record<string, unknown>)
+      .sort((a, b) => Number(a) - Number(b))
+      .map((k) => (raw as Record<string, unknown>)[k]);
+  }
+  return [];
+}
+
 export function normalizeComprehensionQuiz(raw: unknown): ComprehensionQuestion[] {
-  if (!Array.isArray(raw)) return [];
+  const rawItems = toArrayLike(raw);
+  if (rawItems.length === 0) return [];
   const normalized: ComprehensionQuestion[] = [];
-  for (const item of raw) {
+  for (const item of rawItems) {
     if (!item || typeof item !== 'object') continue;
     const record = item as Record<string, unknown>;
     const question = clampText(record.question, BLUEPRINT_LIMITS.quizQuestionMax, '');
-    const rawOptions = Array.isArray(record.options)
-      ? record.options
-          .filter((opt): opt is string => typeof opt === 'string' && opt.trim().length > 0)
-          .map((opt) => opt.trim().slice(0, BLUEPRINT_LIMITS.quizOptionMax))
-          .slice(0, 4)
-      : [];
+    const rawOptions = toArrayLike(record.options)
+      .filter((opt): opt is string => typeof opt === 'string' && opt.trim().length > 0)
+      .map((opt) => opt.trim().slice(0, BLUEPRINT_LIMITS.quizOptionMax))
+      .slice(0, 4);
     if (!question || rawOptions.length < 2) continue;
 
     const rawCorrect = Number(record.correctIndex);
@@ -123,8 +132,8 @@ export function normalizeComprehensionQuiz(raw: unknown): ComprehensionQuestion[
 }
 
 export function normalizeQuizAnswers(raw: unknown, maxLen = 5): number[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.slice(0, maxLen).map((val) => {
+  const items = toArrayLike(raw);
+  return items.slice(0, maxLen).map((val) => {
     const n = Number(val);
     return Number.isInteger(n) && n >= 0 && n <= 3 ? n : -1;
   });
@@ -161,8 +170,8 @@ export const STANDARD_MEDITATION_QUESTIONS: readonly [string, string, string] = 
 ] as const;
 
 export function normalizeReflectionAnswers(raw: unknown, maxQuestions = 3): string[] {
-  if (!Array.isArray(raw)) return [];
-  return raw
+  const items = toArrayLike(raw);
+  return items
     .slice(0, maxQuestions)
     .map((val) =>
       typeof val === 'string' ? val.slice(0, BLUEPRINT_LIMITS.reflectionAnswerMax) : ''
@@ -211,19 +220,13 @@ export function normalizeDayContent(
 ): GroupDevotionalDayContent {
   const dayNumber = Math.min(6, Math.max(1, Number(day.dayNumber) || index + 1));
 
-  const rawQuestions = Array.isArray(day.questions)
-    ? day.questions
-        .filter((q): q is string => typeof q === 'string' && q.trim().length > 0)
-        .map((q) => q.trim().slice(0, 280))
-    : [];
+  const rawQuestions = toArrayLike(day.questions)
+    .filter((q): q is string => typeof q === 'string' && q.trim().length > 0)
+    .map((q) => q.trim().slice(0, 280))
+    .slice(0, 5);
 
   const questions: string[] =
-    rawQuestions.length === 3 &&
-    rawQuestions.some((q) => /enseñ/i.test(q)) &&
-    rawQuestions.some((q) => /redarg/i.test(q)) &&
-    rawQuestions.some((q) => /corrig/i.test(q))
-      ? rawQuestions
-      : [...STANDARD_MEDITATION_QUESTIONS];
+    rawQuestions.length > 0 ? rawQuestions : [...STANDARD_MEDITATION_QUESTIONS];
 
 
   const crossReferences = Array.isArray(day.crossReferences)
@@ -593,6 +596,83 @@ export function summarizeMemberPlanQuiz(
   };
 }
 
+export interface DayMeditationAuditItem {
+  dayNumber: number;
+  dayLabel: string;
+  dayTitle: string;
+  passageRef: string;
+  answeredCount: number;
+  totalCount: number;
+  items: Array<{
+    question: string;
+    answer: string;
+  }>;
+}
+
+export function summarizeMemberPlanMeditations(
+  devotional: GroupDevotional,
+  privateReflections?: MemberPrivateReflections | null
+): {
+  completedDaysCount: number;
+  answeredQuestionsCount: number;
+  totalQuestions: number;
+  totalMeditationDays: number;
+  days: DayMeditationAuditItem[];
+} {
+  const reflectionsByDay = new Map<number, string[]>();
+  if (privateReflections?.days) {
+    for (const entry of privateReflections.days) {
+      reflectionsByDay.set(entry.dayNumber, normalizeReflectionAnswers(entry.answers));
+    }
+  }
+
+  let completedDaysCount = 0;
+  let answeredQuestionsCount = 0;
+  let totalQuestions = 0;
+  let totalMeditationDays = 0;
+
+  const days: DayMeditationAuditItem[] = devotional.days.slice(0, 6).map((dayContent, idx) => {
+    const normalizedDay = normalizeDayContent(dayContent, idx);
+    const dayNum = normalizedDay.dayNumber;
+    const questions = normalizedDay.questions;
+    const answers = reflectionsByDay.get(dayNum) ?? [];
+
+    const items = questions.map((question, qIdx) => ({
+      question,
+      answer: typeof answers[qIdx] === 'string' ? answers[qIdx].trim() : '',
+    }));
+
+    const answeredCount = items.filter((item) => item.answer.length > 0).length;
+    if (items.length > 0) {
+      totalMeditationDays += 1;
+      if (answeredCount === items.length) {
+        completedDaysCount += 1;
+      }
+    }
+
+    answeredQuestionsCount += answeredCount;
+    totalQuestions += items.length;
+
+    return {
+      dayNumber: dayNum,
+      dayLabel: normalizedDay.dayLabel,
+      dayTitle: normalizedDay.title,
+      passageRef: normalizedDay.passageRef,
+      answeredCount,
+      totalCount: items.length,
+      items,
+    };
+  });
+
+  return {
+    completedDaysCount,
+    answeredQuestionsCount,
+    totalQuestions,
+    totalMeditationDays,
+    days,
+  };
+}
+
 export function calculatePlanProgress(days: DevotionalDay[]): {
   completedCount: number;
   totalCount: number;
@@ -735,3 +815,47 @@ export const WEEKDAY_SHORT_LABELS: Array<{ day: number; label: string; full: str
   { day: 6, label: 'S', full: 'Sábado' },
   { day: 0, label: 'D', full: 'Domingo' },
 ];
+
+export const DEVOTIONAL_WEEKDAY_NAMES = [
+  'Lunes',
+  'Martes',
+  'Miércoles',
+  'Jueves',
+  'Viernes',
+  'Sábado',
+] as const;
+
+export function getCurrentDevotionalWeekdayIndex(now: Date = new Date()): number {
+  const jsDay = now.getDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
+  return jsDay === 0 ? 7 : jsDay;
+}
+
+export function getDevotionalWeekdayName(dayNumber: number): string {
+  return DEVOTIONAL_WEEKDAY_NAMES[dayNumber - 1] || `Día ${dayNumber}`;
+}
+
+export function isDevotionalDayLocked(
+  day: Pick<DevotionalDay, 'dayNumber' | 'completed'>,
+  options: { isAdmin?: boolean; now?: Date } = {}
+): boolean {
+  if (options.isAdmin) return false;
+  if (day.completed) return false;
+  const currentWeekday = getCurrentDevotionalWeekdayIndex(options.now);
+  return day.dayNumber < currentWeekday;
+}
+
+export function getFirstAccessibleDay(
+  plan: DevotionalPlan,
+  options: { isAdmin?: boolean; now?: Date } = {}
+): DevotionalDay {
+  const currentWeekday = getCurrentDevotionalWeekdayIndex(options.now);
+  const todayDay = plan.days.find(
+    (d) => d.dayNumber === currentWeekday && !isDevotionalDayLocked(d, options)
+  );
+  if (todayDay) return todayDay;
+  const nextUnlockedPending = plan.days.find(
+    (d) => !d.completed && !isDevotionalDayLocked(d, options)
+  );
+  if (nextUnlockedPending) return nextUnlockedPending;
+  return plan.days.find((d) => !isDevotionalDayLocked(d, options)) || plan.days[0];
+}

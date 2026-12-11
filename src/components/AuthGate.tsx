@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { BookOpen, Lock, LogIn, ShieldCheck } from 'lucide-react';
 
 interface AuthGateProps {
@@ -15,6 +16,8 @@ export function AuthGate({
   isPausedMember = false,
   userEmail,
 }: AuthGateProps) {
+  const [imageError, setImageError] = useState(false);
+
   if (isPausedMember) {
     return (
       <section className="max-w-xl mx-auto px-4 sm:px-6 py-16 lg:py-24">
@@ -94,12 +97,20 @@ export function AuthGate({
 
         <div className="lg:col-span-5">
           <div className="relative rounded-xl overflow-hidden border border-[#E6E0D6] bg-[#EFEAE0] aspect-[4/3]">
-            <img
-              src={`${import.meta.env.BASE_URL}src/assets/images/hero_devotional_still_life_1796836719255.jpg`}
-              alt="Biblia abierta sobre piedra cálida junto a una libreta y una rama de olivo bajo luz suave de mañana"
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
-            />
+            {!imageError ? (
+              <img
+                src={`${import.meta.env.BASE_URL}src/assets/images/hero_devotional_still_life_1796836719255.jpg`}
+                alt="Biblia abierta sobre piedra cálida junto a una libreta y una rama de olivo bajo luz suave de mañana"
+                referrerPolicy="no-referrer"
+                onError={() => setImageError(true)}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center bg-gradient-to-br from-[#F4EFE6] to-[#E6DFD2] text-[#57534E]">
+                <BookOpen className="w-8 h-8 mb-3 text-[#234232]" aria-hidden="true" />
+                <p className="font-editorial text-lg text-[#1C1917]">Lectura semanal guiada</p>
+              </div>
+            )}
           </div>
         </div>
       </div>

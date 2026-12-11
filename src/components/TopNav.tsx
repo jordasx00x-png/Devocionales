@@ -1,4 +1,15 @@
-import { LogOut } from 'lucide-react';
+import {
+  Bell,
+  BookOpen,
+  Bookmark,
+  Compass,
+  Library,
+  LogOut,
+  Settings,
+  Sparkles,
+  Users,
+} from 'lucide-react';
+import { motion } from 'motion/react';
 import type { AppTab } from '../types/devotional';
 
 interface TopNavProps {
@@ -13,30 +24,36 @@ interface TopNavProps {
   onSignOut: () => void;
 }
 
-const ADMIN_NAV_ITEMS: Array<{ id: AppTab; label: string; mobileLabel: string }> = [
-  { id: 'create', label: 'Crear devocional', mobileLabel: 'Crear' },
-  { id: 'library', label: 'Devocionales', mobileLabel: 'Grupo' },
-  { id: 'reader', label: 'Lector', mobileLabel: 'Lectura' },
-  { id: 'members', label: 'Miembros', mobileLabel: 'Miembros' },
-  { id: 'settings', label: 'Configuración', mobileLabel: 'Ajustes' },
-  { id: 'reminders', label: 'Recordatorios', mobileLabel: 'Avisos' },
+type NavItem = {
+  id: AppTab;
+  label: string;
+  mobileLabel: string;
+  icon: typeof BookOpen;
+};
+
+const ADMIN_NAV_ITEMS: NavItem[] = [
+  { id: 'create', label: 'Crear devocional', mobileLabel: 'Crear', icon: Sparkles },
+  { id: 'library', label: 'Devocionales', mobileLabel: 'Planes', icon: Library },
+  { id: 'reader', label: 'Lector', mobileLabel: 'Leer', icon: BookOpen },
+  { id: 'members', label: 'Miembros', mobileLabel: 'Grupo', icon: Users },
+  { id: 'settings', label: 'Configuración', mobileLabel: 'Ajustes', icon: Settings },
+  { id: 'reminders', label: 'Recordatorios', mobileLabel: 'Avisos', icon: Bell },
 ];
 
-const AREA_LEADER_NAV_ITEMS: Array<{ id: AppTab; label: string; mobileLabel: string }> = [
-  { id: 'library', label: 'Devocional del área', mobileLabel: 'Mi equipo' },
-  { id: 'area-selection', label: 'Elegir devocional', mobileLabel: 'Elegir' },
-  { id: 'reader', label: 'Mi lectura', mobileLabel: 'Lectura' },
-  { id: 'members', label: 'Seguimiento', mobileLabel: 'Seguimiento' },
-  { id: 'settings', label: 'Configuración', mobileLabel: 'Ajustes' },
-  { id: 'reminders', label: 'Recordatorios', mobileLabel: 'Avisos' },
+const AREA_LEADER_NAV_ITEMS: NavItem[] = [
+  { id: 'library', label: 'Devocional del área', mobileLabel: 'Equipo', icon: Library },
+  { id: 'area-selection', label: 'Elegir devocional', mobileLabel: 'Elegir', icon: Compass },
+  { id: 'reader', label: 'Mi lectura', mobileLabel: 'Leer', icon: BookOpen },
+  { id: 'members', label: 'Seguimiento', mobileLabel: 'Avance', icon: Users },
+  { id: 'settings', label: 'Configuración', mobileLabel: 'Ajustes', icon: Settings },
 ];
 
-const MEMBER_NAV_ITEMS: Array<{ id: AppTab; label: string; mobileLabel: string }> = [
-  { id: 'library', label: 'Devocionales', mobileLabel: 'Devocionales' },
-  { id: 'reader', label: 'Lectura de hoy', mobileLabel: 'Lectura' },
-  { id: 'verses', label: 'Mis versículos', mobileLabel: 'Versículos' },
-  { id: 'reminders', label: 'Recordatorios', mobileLabel: 'Avisos' },
-  { id: 'settings', label: 'Configuración', mobileLabel: 'Ajustes' },
+const MEMBER_NAV_ITEMS: NavItem[] = [
+  { id: 'library', label: 'Devocionales', mobileLabel: 'Planes', icon: Library },
+  { id: 'reader', label: 'Lectura de hoy', mobileLabel: 'Hoy', icon: BookOpen },
+  { id: 'verses', label: 'Mis versículos', mobileLabel: 'Citas', icon: Bookmark },
+  { id: 'reminders', label: 'Recordatorios', mobileLabel: 'Avisos', icon: Bell },
+  { id: 'settings', label: 'Configuración', mobileLabel: 'Ajustes', icon: Settings },
 ];
 
 export function TopNav({
@@ -50,35 +67,126 @@ export function TopNav({
   onSignIn,
   onSignOut,
 }: TopNavProps) {
-  const navItems = isAuthenticated ? (isAdmin ? ADMIN_NAV_ITEMS : isAreaLeader ? AREA_LEADER_NAV_ITEMS : MEMBER_NAV_ITEMS) : [];
+  const navItems = isAuthenticated
+    ? isAdmin
+      ? ADMIN_NAV_ITEMS
+      : isAreaLeader
+        ? AREA_LEADER_NAV_ITEMS
+        : MEMBER_NAV_ITEMS
+    : [];
   const defaultTab: AppTab = isAdmin ? 'create' : 'library';
+  const showMobileDock = navItems.length > 0 && activeTab !== 'editor';
 
   return (
-    <header className="border-b border-[#E6E0D6] bg-[#FAF8F4]">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
-        {/* Zone 1: Brand Wordmark + optional subtle role text for Admin */}
-        <div className="flex items-baseline gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={() => isAuthenticated && onSelectTab(defaultTab)}
-            className="font-editorial text-2xl font-medium tracking-tight text-[#1C1917] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#234232]"
-          >
-            Fuego Nuevo
-          </button>
-          {isAuthenticated && (
-            <span className="hidden sm:inline text-xs text-[#6B655E] whitespace-nowrap">
-              {isAdmin ? 'Administrador' : isAreaLeader ? 'Encargado' : 'Miembro'}
-            </span>
-          )}
-        </div>
+    <>
+      <header className="sticky top-0 z-30 border-b border-[#E6E0D6] bg-[#FAF8F4]/95 backdrop-blur-md">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-4 sm:gap-6">
+          {/* Zone 1: Brand Wordmark + subtle role label */}
+          <div className="flex items-baseline gap-2.5 shrink-0 min-w-0">
+            <button
+              type="button"
+              onClick={() => isAuthenticated && onSelectTab(defaultTab)}
+              className="font-editorial text-xl sm:text-2xl font-medium tracking-tight text-[#1C1917] whitespace-nowrap shrink-0 hover:text-[#234232] transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#234232]"
+            >
+              Fuego Nuevo
+            </button>
+            {isAuthenticated && (
+              <span className="text-[11px] sm:text-xs text-[#6B655E] whitespace-nowrap">
+                {isAdmin ? 'Admin' : isAreaLeader ? 'Encargado' : 'Miembro'}
+              </span>
+            )}
+          </div>
 
-        {/* Zone 2: Role-scoped single-line nav links */}
-        {navItems.length > 0 && (
-          <nav
-            aria-label="Navegación principal"
-            className="hidden md:flex items-center gap-6 text-sm"
-          >
+          {/* Zone 2: Desktop role-scoped single-line nav links */}
+          {navItems.length > 0 && (
+            <nav
+              aria-label="Navegación principal"
+              className="hidden md:flex items-center gap-5 lg:gap-6 text-sm"
+            >
+              {navItems.map((item) => {
+                const isActive =
+                  activeTab === item.id || (activeTab === 'editor' && item.id === 'library');
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onSelectTab(item.id)}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`relative py-2 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#234232] ${
+                      isActive
+                        ? 'text-[#1C1917] font-semibold'
+                        : 'text-[#6B655E] hover:text-[#1C1917] font-medium'
+                    }`}
+                  >
+                    {item.label}
+                    {isActive && (
+                      <motion.span
+                        layoutId="nav-active-underline"
+                        transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                        className="absolute inset-x-0 bottom-0 h-0.5 bg-[#234232] rounded-full"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          )}
+
+          {/* Zone 3: Single auth action */}
+          <div className="flex items-center gap-2 shrink-0">
+            {isAuthenticated && isAreaLeader && (
+              <button
+                type="button"
+                onClick={() => onSelectTab('reminders')}
+                aria-label="Recordatorios"
+                title="Recordatorios"
+                className={`md:hidden p-2 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg border transition-colors ${
+                  activeTab === 'reminders'
+                    ? 'bg-[#234232] border-[#234232] text-white'
+                    : 'border-[#D8D0C3] bg-white text-[#57534E]'
+                }`}
+              >
+                <Bell className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
+            {!authReady ? (
+              <span className="text-xs text-[#6B655E] whitespace-nowrap shrink-0">
+                Cargando...
+              </span>
+            ) : isAuthenticated ? (
+              <button
+                type="button"
+                onClick={onSignOut}
+                aria-label={`Cerrar sesión de ${userDisplayLabel || 'usuario'}`}
+                className="inline-flex items-center gap-2 px-3 py-1.5 sm:px-3.5 sm:py-2 min-h-[40px] text-xs font-medium text-[#1C1917] border border-[#D8D0C3] rounded-lg hover:bg-[#F2EDE4] active:scale-[0.98] transition-all whitespace-nowrap shrink-0"
+              >
+                <span className="max-w-[96px] sm:max-w-[130px] truncate">
+                  {userDisplayLabel || 'Mi cuenta'}
+                </span>
+                <LogOut className="w-3.5 h-3.5 text-[#6B655E]" aria-hidden="true" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onSignIn}
+                className="px-4 py-2 min-h-[40px] text-xs sm:text-sm font-medium bg-[#234232] text-white rounded-lg hover:bg-[#1A3326] active:scale-[0.98] transition-all whitespace-nowrap shrink-0"
+              >
+                Iniciar sesión
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Fixed Mobile Bottom Tab Dock (Thumb-Zone Navigation) */}
+      {showMobileDock && (
+        <nav
+          aria-label="Navegación móvil"
+          className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-[#E6E0D6] bg-[#FAF8F4]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_20px_rgba(28,25,23,0.06)]"
+        >
+          <div className="flex items-stretch justify-around px-1 h-16">
             {navItems.map((item) => {
+              const Icon = item.icon;
               const isActive = activeTab === item.id;
               return (
                 <button
@@ -86,75 +194,36 @@ export function TopNav({
                   type="button"
                   onClick={() => onSelectTab(item.id)}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#234232] ${
-                    isActive
-                      ? 'border-[#234232] text-[#1C1917] font-semibold'
-                      : 'border-transparent text-[#6B655E] hover:text-[#1C1917] font-medium'
+                  className={`relative flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 transition-colors active:scale-95 ${
+                    isActive ? 'text-[#234232]' : 'text-[#6B655E]'
                   }`}
                 >
-                  {item.label}
+                  {isActive && (
+                    <motion.span
+                      layoutId="mobile-nav-pill"
+                      transition={{ type: 'spring', stiffness: 450, damping: 34 }}
+                      className="absolute top-1 w-8 h-1 rounded-full bg-[#234232]"
+                    />
+                  )}
+                  <Icon
+                    className={`w-[19px] h-[19px] transition-transform ${
+                      isActive ? 'scale-110 stroke-[2.25]' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span
+                    className={`text-[10px] tracking-tight truncate max-w-full ${
+                      isActive ? 'font-semibold' : 'font-medium'
+                    }`}
+                  >
+                    {item.mobileLabel}
+                  </span>
                 </button>
               );
             })}
-          </nav>
-        )}
-
-        {/* Zone 3: Single auth action */}
-        <div className="flex items-center shrink-0">
-          {!authReady ? (
-            <span className="text-xs text-[#6B655E] whitespace-nowrap shrink-0">
-              Cargando...
-            </span>
-          ) : isAuthenticated ? (
-            <button
-              type="button"
-              onClick={onSignOut}
-              aria-label={`Cerrar sesión de ${userDisplayLabel || 'usuario'}`}
-              className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] text-xs font-medium text-[#1C1917] border border-[#D8D0C3] rounded-lg hover:bg-[#F2EDE4] transition-colors whitespace-nowrap shrink-0"
-            >
-              <span className="max-w-[130px] truncate">
-                {userDisplayLabel || 'Mi cuenta'}
-              </span>
-              <LogOut className="w-3.5 h-3.5 text-[#6B655E]" aria-hidden="true" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onSignIn}
-              className="px-4 py-2 min-h-[40px] text-xs sm:text-sm font-medium bg-[#234232] text-white rounded-lg hover:bg-[#1A3326] transition-colors whitespace-nowrap shrink-0"
-            >
-              Iniciar sesión
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Compact mobile navigation row */}
-      {navItems.length > 0 && (
-        <nav
-          aria-label="Navegación móvil"
-          className="md:hidden border-t border-[#EAE5DC] px-4 py-2 flex items-center justify-between gap-2 overflow-x-auto"
-        >
-          {navItems.map((item) => {
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onSelectTab(item.id)}
-                aria-current={isActive ? 'page' : undefined}
-                className={`py-1.5 text-xs whitespace-nowrap shrink-0 border-b-2 transition-colors ${
-                  isActive
-                    ? 'border-[#234232] text-[#1C1917] font-semibold'
-                    : 'border-transparent text-[#6B655E] font-medium'
-                }`}
-              >
-                {item.mobileLabel}
-              </button>
-            );
-          })}
+          </div>
         </nav>
       )}
-    </header>
+    </>
   );
 }

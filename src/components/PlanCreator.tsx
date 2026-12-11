@@ -247,11 +247,11 @@ export function PlanCreator({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
               <button
                 type="submit"
                 disabled={isGenerating}
-                className="inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[44px] text-sm font-medium bg-[#234232] text-white rounded-lg hover:bg-[#1A3326] disabled:opacity-60 transition-colors sm:whitespace-nowrap shrink-0"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[46px] text-sm font-medium bg-[#234232] text-white rounded-lg hover:bg-[#1A3326] disabled:opacity-60 transition-colors sm:whitespace-nowrap shrink-0"
               >
                 {isGenerating ? (
                   <>
@@ -270,7 +270,7 @@ export function PlanCreator({
                 <button
                   type="button"
                   onClick={onOpenActivePlan}
-                  className="text-sm font-medium text-[#234232] hover:text-[#1A3326] underline underline-offset-4 whitespace-nowrap shrink-0"
+                  className="text-sm font-medium text-[#234232] hover:text-[#1A3326] underline underline-offset-4 whitespace-nowrap shrink-0 text-center sm:text-left py-2"
                 >
                   Abrir devocional activo
                 </button>

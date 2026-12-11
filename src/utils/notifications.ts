@@ -13,6 +13,7 @@ export async function registerReminderServiceWorker(): Promise<ServiceWorkerRegi
   }
   try {
     const registration = await navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL });
+    void registration.update().catch(() => {});
     return registration;
   } catch {
     return null;

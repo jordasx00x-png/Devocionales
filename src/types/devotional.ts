@@ -132,6 +132,7 @@ export interface GroupMemberRecord {
 export interface MemberComplianceSummary {
   member: GroupMemberRecord;
   progressByPlanId: Record<string, MemberPlanProgress>;
+  privateReflectionsByPlanId?: Record<string, MemberPrivateReflections>;
 }
 
 export interface HighlightedVerseItem {
@@ -174,6 +175,7 @@ export type AppTab =
   | 'library'
   | 'area-selection'
   | 'reader'
+  | 'editor'
   | 'members'
   | 'settings'
   | 'verses'

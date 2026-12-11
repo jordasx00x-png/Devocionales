@@ -8,19 +8,23 @@ import {
   extractMemberProgressPayload,
   extractPlanHighlightedVerses,
   formatPlanForShare,
+  getCurrentDevotionalWeekdayIndex,
+  getFirstAccessibleDay,
   getNextPendingDay,
   getReminderMinuteKey,
   isAdminEmail,
+  isDevotionalDayLocked,
   mergeGroupDevotionalWithProgress,
   normalizeComprehensionQuiz,
   normalizeReminder,
   sanitizePlan,
   scoreComprehensionQuiz,
   shouldTriggerReminder,
+  summarizeMemberPlanMeditations,
 } from './planLogic';
 import { SEED_PLANS } from '../data/seedPlans';
 
-test('sanitizePlan enforces blueprint limits and produces 7 bounded days', () => {
+test('sanitizePlan enforces blueprint limits and produces 6 bounded days', () => {
   const longTitle = 'A'.repeat(250);
   const sanitized = sanitizePlan(
     {
@@ -35,7 +39,7 @@ test('sanitizePlan enforces blueprint limits and produces 7 bounded days', () =>
   assert.equal(sanitized.id, 'badid123');
   assert.equal(sanitized.title.length, BLUEPRINT_LIMITS.titleMax);
   assert.equal(sanitized.estimatedMinutes, 60);
-  assert.equal(sanitized.days.length, 7);
+  assert.equal(sanitized.days.length, 6);
 });
 
 test('normalizeReminder validates HH:MM and unique daysOfWeek', () => {
@@ -59,8 +63,8 @@ test('calculatePlanProgress computes completed count and percentage accurately',
 
   const progress = calculatePlanProgress(baseDays);
   assert.equal(progress.completedCount, 3);
-  assert.equal(progress.totalCount, 7);
-  assert.equal(progress.percentage, 43);
+  assert.equal(progress.totalCount, 6);
+  assert.equal(progress.percentage, 50);
 });
 
 test('extractPlanHighlightedVerses extracts highlighted verses across plans', () => {
@@ -249,7 +253,7 @@ test('extractMemberProgressPayload & mergeGroupDevotionalWithProgress keep membe
   const progressPayload = extractMemberProgressPayload(freshView, 'member_a');
   assert.equal(progressPayload.ownerId, 'member_a');
   assert.equal(progressPayload.completedCount, 1);
-  assert.equal(progressPayload.days.length, 7);
+  assert.equal(progressPayload.days.length, 6);
   assert.equal(progressPayload.days[0].personalNote, 'Mi oración personal del día 1');
 
   // Member B merging same group devotional with Member B's empty progress sees zero data from Member A
@@ -257,4 +261,94 @@ test('extractMemberProgressPayload & mergeGroupDevotionalWithProgress keep membe
   assert.equal(memberBView.days[0].completed, false);
   assert.equal(memberBView.days[0].personalNote, '');
   assert.equal(memberBView.reminder.enabled, false);
+});
+
+test('isDevotionalDayLocked locks past uncompleted days for members/leaders while preserving completed days and admin access', () => {
+  const friday = new Date(2026, 11, 11, 10, 0, 0); // Friday Dec 11, 2026 (day 5)
+  assert.equal(getCurrentDevotionalWeekdayIndex(friday), 5);
+
+  // Uncompleted past days (Mon-Thu) lock automatically for members/leaders
+  assert.equal(isDevotionalDayLocked({ dayNumber: 1, completed: false }, { now: friday }), true);
+  assert.equal(isDevotionalDayLocked({ dayNumber: 4, completed: false }, { now: friday }), true);
+
+  // Completed past days remain readable
+  assert.equal(isDevotionalDayLocked({ dayNumber: 1, completed: true }, { now: friday }), false);
+
+  // Today (Friday = 5) and Saturday (6) remain open
+  assert.equal(isDevotionalDayLocked({ dayNumber: 5, completed: false }, { now: friday }), false);
+  assert.equal(isDevotionalDayLocked({ dayNumber: 6, completed: false }, { now: friday }), false);
+
+  // Admin is never locked out
+  assert.equal(isDevotionalDayLocked({ dayNumber: 1, completed: false }, { isAdmin: true, now: friday }), false);
+
+  // Sunday (day 0 -> index 7) locks all uncompleted Mon-Sat days
+  const sunday = new Date(2026, 11, 13, 12, 0, 0);
+  assert.equal(getCurrentDevotionalWeekdayIndex(sunday), 7);
+  assert.equal(isDevotionalDayLocked({ dayNumber: 6, completed: false }, { now: sunday }), true);
+  assert.equal(isDevotionalDayLocked({ dayNumber: 6, completed: true }, { now: sunday }), false);
+
+  // getFirstAccessibleDay jumps directly to today's unlocked day when prior days are locked
+  const plan = sanitizePlan(SEED_PLANS[0], 'member_1');
+  const firstAccessible = getFirstAccessibleDay(plan, { now: friday });
+  assert.equal(firstAccessible.dayNumber, 5);
+});
+
+test('normalizeComprehensionQuiz handles object-map encoded arrays and summarizeMemberPlanMeditations aggregates private answers', () => {
+  const objectEncodedQuiz = {
+    '0': SEED_PLANS[0].days[0].comprehensionQuiz[0],
+    '1': SEED_PLANS[0].days[0].comprehensionQuiz[1],
+  };
+  const normalized = normalizeComprehensionQuiz(objectEncodedQuiz);
+  assert.equal(normalized.length, 2);
+  assert.equal(normalized[0].question, SEED_PLANS[0].days[0].comprehensionQuiz[0].question);
+
+  const adminPlan = sanitizePlan(SEED_PLANS[0], 'admin_uid');
+  const groupDoc = buildGroupDevotionalPayload(adminPlan, 'admin_uid', 'Pastor', true);
+  const summary = summarizeMemberPlanMeditations(groupDoc, {
+    planId: groupDoc.id,
+    ownerId: 'member_1',
+    days: [
+      {
+        dayNumber: 1,
+        answers: ['Dios es fiel', 'A veces dudo', 'Orar antes de actuar'],
+      },
+      {
+        dayNumber: 2,
+        answers: ['La paz viene de Dios', '', ''],
+      },
+    ],
+  });
+
+  assert.equal(summary.totalMeditationDays, 6);
+  assert.equal(summary.totalQuestions, 18);
+  assert.equal(summary.completedDaysCount, 1);
+  assert.equal(summary.answeredQuestionsCount, 4);
+  assert.equal(summary.days[0].items[0].answer, 'Dios es fiel');
+  assert.equal(summary.days[1].answeredCount, 1);
+  assert.equal(summary.days[2].answeredCount, 0);
+});
+
+test('buildGroupDevotionalPayload preserves admin edits to meditation questions and comprehension quiz', () => {
+  const plan = sanitizePlan(SEED_PLANS[0], 'admin_uid');
+  plan.title = 'Título editado por el administrador';
+  plan.days[0].questions = [
+    '¿Qué te enseñó hoy este capítulo?',
+    '¿Qué hábito necesitas cambiar?',
+  ];
+  plan.days[0].comprehensionQuiz[0] = {
+    question: 'Pregunta editada manualmente',
+    options: ['Respuesta A', 'Respuesta B editada', 'Respuesta C', 'Respuesta D'],
+    correctIndex: 1,
+    explanation: 'Explicación actualizada por el admin.',
+  };
+
+  const payload = buildGroupDevotionalPayload(plan, 'admin_uid', 'Pastor', true);
+  assert.equal(payload.title, 'Título editado por el administrador');
+  assert.deepEqual(payload.days[0].questions, [
+    '¿Qué te enseñó hoy este capítulo?',
+    '¿Qué hábito necesitas cambiar?',
+  ]);
+  assert.equal(payload.days[0].comprehensionQuiz[0].question, 'Pregunta editada manualmente');
+  assert.equal(payload.days[0].comprehensionQuiz[0].correctIndex, 1);
+  assert.equal(payload.days[0].comprehensionQuiz[0].options[1], 'Respuesta B editada');
 });

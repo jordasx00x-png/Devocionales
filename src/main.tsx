@@ -9,10 +9,24 @@ createRoot(document.getElementById('root')!).render(
   </ErrorBoundary>
 );
 
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL }).catch((error) => {
-      console.error('No se pudo activar el modo sin conexión:', error);
-    });
+    if (import.meta.env.PROD) {
+      navigator.serviceWorker
+        .register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL })
+        .then((reg) => reg.update().catch(() => {}))
+        .catch((error) => {
+          console.error('No se pudo activar el modo sin conexión:', error);
+        });
+    } else {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => {
+          regs.forEach((reg) => {
+            void reg.update().catch(() => {});
+          });
+        })
+        .catch(() => {});
+    }
   });
 }

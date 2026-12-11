@@ -176,7 +176,7 @@ export function RemindersCenter({
                   <span className="block text-xs font-medium text-[#1C1917]">
                     Días de la semana
                   </span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {WEEKDAY_SHORT_LABELS.map((item) => {
                       const active = plan.reminder.daysOfWeek.includes(item.day);
                       return (
@@ -186,7 +186,7 @@ export function RemindersCenter({
                           onClick={() => toggleDay(plan, item.day)}
                           aria-label={item.full}
                           aria-pressed={active}
-                          className={`w-9 h-9 text-xs font-medium rounded-lg border transition-colors ${
+                          className={`w-10 h-10 text-xs font-medium rounded-lg border transition-colors ${
                             active
                               ? 'bg-[#234232] border-[#234232] text-white'
                               : 'bg-[#FAF8F4] border-[#DCD5C9] text-[#57534E] hover:text-[#1C1917]'

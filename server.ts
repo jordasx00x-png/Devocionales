@@ -234,6 +234,24 @@ const REFINE_DAY_SCHEMA = {
   ],
 };
 
+const REPAIR_QUIZ_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    days: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          dayNumber: { type: Type.INTEGER },
+          comprehensionQuiz: COMPREHENSION_QUIZ_SCHEMA,
+        },
+        required: ['dayNumber', 'comprehensionQuiz'],
+      },
+    },
+  },
+  required: ['days'],
+};
+
 const SYSTEM_INSTRUCTION = `Eres un teólogo bíblico, exegeta y escritor pastoral de alto nivel literario en español.
 Tu misión es redactar planes devocionales y estudios bíblicos que destaquen por su profundidad real, fidelidad al texto y honestidad humana.
 
@@ -459,6 +477,24 @@ Devuelve ÚNICAMENTE un objeto JSON válido (sin texto adicional ni bloques mark
   ],
   "prayer": "string",
   "actionStep": "string"
+}`;
+
+  const REPAIR_QUIZ_JSON_HINT = `
+Devuelve ÚNICAMENTE un objeto JSON válido (sin texto adicional ni bloques markdown) con exactamente 5 preguntas de opción múltiple (4 opciones cada una) por cada día solicitado:
+{
+  "days": [
+    {
+      "dayNumber": 1,
+      "comprehensionQuiz": [
+        {
+          "question": "string",
+          "options": ["opción A", "opción B", "opción C", "opción D"],
+          "correctIndex": 0,
+          "explanation": "string"
+        }
+      ]
+    }
+  ]
 }`;
 
   async function runGeminiJsonWithRetry<T>(
@@ -787,6 +823,148 @@ Devuelve ÚNICAMENTE un objeto JSON válido (sin texto adicional ni bloques mark
     );
   });
 
+  function normalizeServerQuizItems(raw: unknown): Array<{
+    question: string;
+    options: string[];
+    correctIndex: number;
+    explanation: string;
+  }> {
+    const rawList: unknown[] = Array.isArray(raw)
+      ? raw
+      : raw && typeof raw === 'object'
+        ? Object.keys(raw as Record<string, unknown>)
+            .sort((a, b) => Number(a) - Number(b))
+            .map((k) => (raw as Record<string, unknown>)[k])
+        : [];
+    const normalized: Array<{
+      question: string;
+      options: string[];
+      correctIndex: number;
+      explanation: string;
+    }> = [];
+    for (const item of rawList) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const question = typeof rec.question === 'string' ? rec.question.trim().slice(0, 220) : '';
+      const rawOptions = Array.isArray(rec.options)
+        ? rec.options
+            .filter((opt): opt is string => typeof opt === 'string' && opt.trim().length > 0)
+            .map((opt) => opt.trim().slice(0, 160))
+            .slice(0, 4)
+        : [];
+      if (!question || rawOptions.length < 2) continue;
+      const rawCorrect = Number(rec.correctIndex);
+      const correctIndex =
+        Number.isInteger(rawCorrect) && rawCorrect >= 0 && rawCorrect < rawOptions.length
+          ? rawCorrect
+          : 0;
+      const explanation =
+        typeof rec.explanation === 'string' ? rec.explanation.trim().slice(0, 280) : '';
+      normalized.push({ question, options: rawOptions, correctIndex, explanation });
+      if (normalized.length >= 5) break;
+    }
+    return normalized;
+  }
+
+  async function ensureDaysHaveCompleteQuizzes(
+    days: Array<Record<string, unknown>>,
+    meta: { planTitle: string; theme: string; bibleVersion: string }
+  ): Promise<Array<Record<string, unknown>>> {
+    type DayWithQuiz = Record<string, unknown> & {
+      dayNumber: number;
+      comprehensionQuiz: Array<{
+        question: string;
+        options: string[];
+        correctIndex: number;
+        explanation: string;
+      }>;
+    };
+
+    const working: DayWithQuiz[] = days.map((d, idx) => ({
+      ...d,
+      dayNumber: Number(d.dayNumber) || idx + 1,
+      comprehensionQuiz: normalizeServerQuizItems(d.comprehensionQuiz),
+    }));
+
+    const incomplete = working.filter((d) => d.comprehensionQuiz.length < 5);
+    if (incomplete.length === 0) return working;
+
+    const runRepairForSubset = async (subset: typeof working) => {
+      const prompt = [
+        `Plan devocional: "${meta.planTitle.slice(0, 120)}" (Tema: "${meta.theme.slice(0, 120)}", Versión: ${meta.bibleVersion.slice(0, 40)}).`,
+        `Para cada uno de los siguientes días faltantes, genera EXACTAMENTE 5 preguntas de comprensión en español:`,
+        `- Preguntas 1, 2, 3 y 4: directamente sobre lo que dicen los versículos de la Biblia de su lectura asignada (hechos, mandatos, promesas o palabras del texto bíblico).`,
+        `- Pregunta 5: sobre una idea central explicada en su reflexión devocional.`,
+        `- Cada pregunta debe tener 4 opciones claras, correctIndex variado (0..3) y 1 oración de explanation.`,
+        '',
+        ...subset.map((d) =>
+          [
+            `Día ${d.dayNumber}: "${String(d.title || '')}"`,
+            `Pasaje bíblico: ${String(d.passageRef || '')}`,
+            `Versículo clave: ${String(d.keyVerseRef || '')} — "${String(d.keyVerseText || '')}"`,
+            `Reflexión: ${String(d.reflection || '').slice(0, 1400)}`,
+          ].join('\n')
+        ),
+      ].join('\n\n');
+
+      const parsed = await runAiJsonWithRetry<{ days?: Array<Record<string, unknown>> }>(
+        prompt,
+        REPAIR_QUIZ_SCHEMA,
+        REPAIR_QUIZ_JSON_HINT
+      );
+
+      if (Array.isArray(parsed?.days)) {
+        for (const item of parsed.days) {
+          const dayNum = Number(item.dayNumber);
+          const repairedQuiz = normalizeServerQuizItems(item.comprehensionQuiz);
+          if (repairedQuiz.length === 0) continue;
+          const targetIdx =
+            Number.isFinite(dayNum) && dayNum > 0
+              ? working.findIndex((w) => w.dayNumber === dayNum)
+              : subset.length === 1
+                ? working.findIndex((w) => w.dayNumber === subset[0].dayNumber)
+                : -1;
+          if (targetIdx >= 0 && repairedQuiz.length >= working[targetIdx].comprehensionQuiz.length) {
+            working[targetIdx] = {
+              ...working[targetIdx],
+              comprehensionQuiz: repairedQuiz,
+            };
+          }
+        }
+      }
+    };
+
+    // Repair in small batches of 2 days so the AI never drops questions
+    const chunks: Array<typeof working> = [];
+    for (let i = 0; i < incomplete.length; i += 2) {
+      chunks.push(incomplete.slice(i, i + 2));
+    }
+    await Promise.all(
+      chunks.map((chunk) =>
+        runRepairForSubset(chunk).catch((err) => {
+          console.warn('Quiz repair batch failed:', err instanceof Error ? err.message : String(err));
+        })
+      )
+    );
+
+    // Final single-day retry for any day that still has < 5 questions
+    const stillIncomplete = working.filter((d) => d.comprehensionQuiz.length < 5);
+    if (stillIncomplete.length > 0) {
+      await Promise.all(
+        stillIncomplete.map((singleDay) =>
+          runRepairForSubset([singleDay]).catch((err) => {
+            console.warn(
+              `Single-day quiz repair failed for day ${singleDay.dayNumber}:`,
+              err instanceof Error ? err.message : String(err)
+            );
+          })
+        )
+      );
+    }
+
+    return working;
+  }
+
   app.post('/api/plans/generate-days', async (req, res) => {
     if (!getGroqApiKey() && !createGeminiClient()) {
       return res.status(503).json({
@@ -802,6 +980,7 @@ Devuelve ÚNICAMENTE un objeto JSON válido (sin texto adicional ni bloques mark
     }
 
     const safeFocus = focus === 'estudio' || focus === 'grupo' ? focus : 'devocional';
+    const selectedOutlines = dayOutlines.slice(0, 4) as Array<Record<string, unknown>>;
     const batchPrompt = buildDaysBatchPrompt({
       planTitle: String(planTitle || ''),
       theme: String(theme || ''),
@@ -810,7 +989,7 @@ Devuelve ÚNICAMENTE un objeto JSON válido (sin texto adicional ni bloques mark
       bibleVersion: String(bibleVersion || 'Reina-Valera 1960'),
       weeklySummary: String(weeklySummary || ''),
       extraNotes: typeof extraNotes === 'string' ? extraNotes : '',
-      dayOutlines: dayOutlines.slice(0, 4) as Array<Record<string, unknown>>,
+      dayOutlines: selectedOutlines,
     });
 
     await sendJsonWithKeepalive(
@@ -824,7 +1003,19 @@ Devuelve ÚNICAMENTE un objeto JSON válido (sin texto adicional ni bloques mark
         if (!parsed || !Array.isArray(parsed.days) || parsed.days.length === 0) {
           return { error: 'No se pudieron redactar los días del devocional.' };
         }
-        return { days: parsed.days };
+        const mergedWithOutline = parsed.days.map((d, idx) => {
+          const outlineMatch =
+            selectedOutlines.find((o) => Number(o.dayNumber) === Number(d.dayNumber)) ??
+            selectedOutlines[idx] ??
+            {};
+          return { ...outlineMatch, ...d };
+        });
+        const repairedDays = await ensureDaysHaveCompleteQuizzes(mergedWithOutline, {
+          planTitle: String(planTitle || theme || ''),
+          theme: String(theme || ''),
+          bibleVersion: String(bibleVersion || 'Reina-Valera 1960'),
+        });
+        return { days: repairedDays };
       },
       mapAiError
     );
@@ -1001,10 +1192,12 @@ Devuelve ÚNICAMENTE un objeto JSON válido (sin texto adicional ni bloques mark
           dayLabel: typeof d.dayLabel === 'string' && d.dayLabel.trim() ? d.dayLabel : `Día ${idx + 1}`,
         }));
 
-        const firstHalf = outlineDays.slice(0, 3);
-        const secondHalf = outlineDays.slice(3, 6);
+        const dayChunks: Array<typeof outlineDays> = [];
+        for (let i = 0; i < outlineDays.length; i += 2) {
+          dayChunks.push(outlineDays.slice(i, i + 2));
+        }
 
-        const batchPromises: Array<Promise<{ days?: Array<Record<string, unknown>> }>> = [
+        const batchPromises = dayChunks.map((chunk) =>
           runAiJsonWithRetry<{ days?: Array<Record<string, unknown>> }>(
             buildDaysBatchPrompt({
               planTitle: String(outline.title || built.safeTheme),
@@ -1014,31 +1207,12 @@ Devuelve ÚNICAMENTE un objeto JSON válido (sin texto adicional ni bloques mark
               bibleVersion: built.safeVersion,
               weeklySummary: String(outline.weeklySummary || ''),
               extraNotes,
-              dayOutlines: firstHalf,
+              dayOutlines: chunk,
             }),
             DAYS_BATCH_SCHEMA,
             BATCH_JSON_HINT
-          ),
-        ];
-
-        if (secondHalf.length > 0) {
-          batchPromises.push(
-            runAiJsonWithRetry<{ days?: Array<Record<string, unknown>> }>(
-              buildDaysBatchPrompt({
-                planTitle: String(outline.title || built.safeTheme),
-                theme: built.safeTheme,
-                focus: built.safeFocus,
-                estimatedMinutes: built.safeMinutes,
-                bibleVersion: built.safeVersion,
-                weeklySummary: String(outline.weeklySummary || ''),
-                extraNotes,
-                dayOutlines: secondHalf,
-              }),
-              DAYS_BATCH_SCHEMA,
-              BATCH_JSON_HINT
-            )
-          );
-        }
+          )
+        );
 
         const batchResults = await Promise.all(batchPromises);
         const detailedByDayNumber = new Map<number, Record<string, unknown>>();
@@ -1066,6 +1240,12 @@ Devuelve ÚNICAMENTE un objeto JSON válido (sin texto adicional ni bloques mark
           };
         });
 
+        const completeDays = await ensureDaysHaveCompleteQuizzes(mergedDays, {
+          planTitle: String(outline.title || built.safeTheme),
+          theme: built.safeTheme,
+          bibleVersion: built.safeVersion,
+        });
+
         return {
           plan: {
             title: outline.title,
@@ -1075,7 +1255,7 @@ Devuelve ÚNICAMENTE un objeto JSON válido (sin texto adicional ni bloques mark
             estimatedMinutes: built.safeMinutes,
             bibleVersion: built.safeVersion,
             weeklySummary: outline.weeklySummary,
-            days: mergedDays,
+            days: completeDays,
           },
         };
       },
@@ -1103,7 +1283,50 @@ Devuelve ÚNICAMENTE un objeto JSON válido (sin texto adicional ni bloques mark
           REFINE_DAY_SCHEMA,
           DAY_JSON_HINT
         );
-        return { day: parsed };
+        const [repairedDay] = await ensureDaysHaveCompleteQuizzes(
+          [
+            {
+              ...day,
+              ...parsed,
+              dayNumber: Number(day.dayNumber) || 1,
+            },
+          ],
+          {
+            planTitle: String(planTitle || theme || ''),
+            theme: String(theme || ''),
+            bibleVersion: String(bibleVersion || 'Reina-Valera 1960'),
+          }
+        );
+        return { day: repairedDay };
+      },
+      mapAiError
+    );
+  });
+
+  app.post('/api/plans/repair-quizzes', async (req, res) => {
+    if (!getGroqApiKey() && !createGeminiClient()) {
+      return res.status(503).json({
+        error: 'No hay ninguna clave de IA configurada en el servidor.',
+      });
+    }
+
+    const { planTitle, theme, bibleVersion, days } = (req.body ?? {}) as Record<string, unknown>;
+    if (!Array.isArray(days) || days.length === 0) {
+      return res.status(400).json({ error: 'Faltan los días del devocional para completar las preguntas.' });
+    }
+
+    await sendJsonWithKeepalive(
+      res,
+      async () => {
+        const repairedDays = await ensureDaysHaveCompleteQuizzes(
+          days.slice(0, 6) as Array<Record<string, unknown>>,
+          {
+            planTitle: String(planTitle || theme || 'Plan devocional'),
+            theme: String(theme || 'Fe y vida cristiana'),
+            bibleVersion: String(bibleVersion || 'Reina-Valera 1960'),
+          }
+        );
+        return { days: repairedDays };
       },
       mapAiError
     );

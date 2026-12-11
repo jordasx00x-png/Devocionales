@@ -6,6 +6,7 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
+import { AnimatePresence, motion } from 'motion/react';
 import { Bell, X } from 'lucide-react';
 import { auth, googleProvider } from './lib/firebase';
 import type {
@@ -69,9 +70,11 @@ import {
   extractPlanHighlightedVerses,
   extractPrivateReflectionsPayload,
   generateSafeId,
+  getFirstAccessibleDay,
   getNextPendingDay,
   getReminderMinuteKey,
   isAdminEmail,
+  isDevotionalDayLocked,
   mergeGroupDevotionalWithProgress,
   normalizeDayContent,
   sanitizePlan,
@@ -88,6 +91,7 @@ import { TopNav } from './components/TopNav';
 import { AuthGate } from './components/AuthGate';
 import { MemberNameModal } from './components/MemberNameModal';
 import { PlanCreator } from './components/PlanCreator';
+import { DevotionalEditor } from './components/DevotionalEditor';
 import { PlanReader } from './components/PlanReader';
 import { PlanLibrary } from './components/PlanLibrary';
 import { GroupMembersView } from './components/GroupMembersView';
@@ -154,7 +158,10 @@ export default function App() {
   const [generationStage, setGenerationStage] = useState<string | null>(null);
   const [generateError, setGenerateError] = useState<string | null>(null);
   const [isTogglingPublish, setIsTogglingPublish] = useState(false);
+  const [isSavingEditor, setIsSavingEditor] = useState(false);
+  const [editorInitialDay, setEditorInitialDay] = useState<number>(1);
   const [isRefiningDay, setIsRefiningDay] = useState(false);
+  const [repairingPlanId, setRepairingPlanId] = useState<string | null>(null);
 
   const [permissionState, setPermissionState] = useState<PushPermissionState>(() =>
     getNotificationPermission()
@@ -198,10 +205,16 @@ export default function App() {
     if (!user || (!isAdmin && !leaderArea)) return;
     setIsLoadingMembers(true);
     try {
-      const members = await fetchGroupMembers(isAdmin ? '' : leaderArea?.id || '');
-      const summaries = await fetchMembersComplianceForAdmin(members);
+      const [members, areas] = await Promise.all([
+        fetchGroupMembers(isAdmin ? '' : leaderArea?.id || ''),
+        isAdmin ? fetchChurchAreas().catch(() => null) : Promise.resolve(null),
+      ]);
+      const summaries = await fetchMembersComplianceForAdmin(members, isAdmin);
       setGroupMembers(members);
       setMemberSummaries(summaries);
+      if (isAdmin && Array.isArray(areas)) {
+        setChurchAreas(areas);
+      }
     } catch (err) {
       console.error('Error loading members overview:', err);
     } finally {
@@ -344,7 +357,7 @@ export default function App() {
           if (adminFlag) {
             return curr === 'verses' ? 'library' : curr;
           }
-          if (curr === 'create' || curr === 'members') {
+          if (curr === 'create' || curr === 'editor' || curr === 'members') {
             return 'library';
           }
           return curr;
@@ -352,7 +365,7 @@ export default function App() {
 
         if (adminFlag || currentLeaderArea) {
           const members = await fetchGroupMembers(adminFlag ? '' : currentLeaderArea?.id || '');
-          const summaries = await fetchMembersComplianceForAdmin(members);
+          const summaries = await fetchMembersComplianceForAdmin(members, adminFlag);
           setGroupMembers(members);
           setMemberSummaries(summaries);
           if (adminFlag) try {
@@ -431,7 +444,12 @@ export default function App() {
 
   // Enforce strict client route isolation
   const safeTab: AppTab = useMemo(() => {
-    if (!isAdmin && (activeTab === 'create' || ((activeTab === 'area-selection' || activeTab === 'members') && !leaderArea))) {
+    if (
+      !isAdmin &&
+      (activeTab === 'create' ||
+        activeTab === 'editor' ||
+        ((activeTab === 'area-selection' || activeTab === 'members') && !leaderArea))
+    ) {
       return 'library';
     }
     if (isAdmin && (activeTab === 'verses' || activeTab === 'area-selection')) {
@@ -823,6 +841,47 @@ export default function App() {
     }
   };
 
+  const handleSaveEditedPlan = async (updatedPlan: DevotionalPlan) => {
+    if (!isAdmin) return;
+    if (contentSaveTimerRef.current) {
+      window.clearTimeout(contentSaveTimerRef.current);
+      contentSaveTimerRef.current = null;
+    }
+
+    setIsSavingEditor(true);
+    try {
+      const nextPublished = Boolean(updatedPlan.published);
+      const saved: GroupDevotional = user
+        ? await saveGroupDevotional(user, updatedPlan, nextPublished)
+        : buildGroupDevotionalPayload(
+            updatedPlan,
+            updatedPlan.ownerId || 'admin_demo',
+            'Administrador',
+            nextPublished
+          );
+
+      setGroupDevotionals((prev) => {
+        const next = prev.map((d) => (d.id === saved.id ? saved : d));
+        savePersistedGroupDevotionals(next);
+        return next;
+      });
+      if (!saved.published) {
+        setChurchAreas((areas) =>
+          areas.map((area) =>
+            area.assignedDevotionalId === saved.id ? { ...area, assignedDevotionalId: '' } : area
+          )
+        );
+      }
+      showToast('Cambios del devocional guardados.');
+    } catch (err) {
+      console.error('Error saving full devotional edits:', err);
+      showToast('No se pudieron guardar los cambios en Firebase. Revisa tu conexión e inténtalo de nuevo.');
+      throw err;
+    } finally {
+      setIsSavingEditor(false);
+    }
+  };
+
   const handleUpdateDayContent = (
     dayNumber: number,
     patch: Partial<DevotionalDay>
@@ -927,6 +986,75 @@ export default function App() {
       showToast(msg);
     } finally {
       setIsRefiningDay(false);
+    }
+  };
+
+  const handleRepairPlanQuizzes = async (planId: string) => {
+    if (!isAdmin || repairingPlanId === planId) return;
+    const target = groupDevotionals.find((g) => g.id === planId);
+    if (!target) return;
+
+    setRepairingPlanId(planId);
+    try {
+      const data = await postJsonSafe<{ days?: Array<Partial<DevotionalDay>> }>(
+        '/api/plans/repair-quizzes',
+        {
+          planTitle: target.title,
+          theme: target.theme,
+          bibleVersion: target.bibleVersion,
+          days: target.days,
+        }
+      );
+
+      if (!Array.isArray(data.days) || data.days.length === 0) {
+        showToast('No se pudieron completar las preguntas de comprensión.');
+        return;
+      }
+
+      const repairedByDay = new Map<number, Partial<DevotionalDay>>();
+      for (const item of data.days) {
+        const num = Number(item.dayNumber);
+        if (Number.isFinite(num) && num > 0) {
+          repairedByDay.set(num, item);
+        }
+      }
+
+      const updatedDays = target.days.map((d, idx) => {
+        const match = repairedByDay.get(d.dayNumber) ?? data.days?.[idx];
+        const nextQuiz =
+          match?.comprehensionQuiz && match.comprehensionQuiz.length > d.comprehensionQuiz.length
+            ? match.comprehensionQuiz
+            : d.comprehensionQuiz;
+        return normalizeDayContent(
+          {
+            ...d,
+            comprehensionQuiz: nextQuiz,
+          },
+          idx
+        );
+      });
+
+      const updatedDevotional: GroupDevotional = { ...target, days: updatedDays };
+      setGroupDevotionals((prev) =>
+        prev.map((d) => (d.id === updatedDevotional.id ? updatedDevotional : d))
+      );
+
+      if (user) {
+        const mergedForSave = mergeGroupDevotionalWithProgress(
+          updatedDevotional,
+          memberProgressMap[updatedDevotional.id]
+        );
+        await saveGroupDevotional(user, mergedForSave, updatedDevotional.published);
+      }
+      showToast('Se completaron las 5 preguntas de comprensión en cada día.');
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'No pudimos completar las preguntas faltantes.';
+      showToast(msg);
+    } finally {
+      setRepairingPlanId((curr) => (curr === planId ? null : curr));
     }
   };
 
@@ -1075,6 +1203,11 @@ export default function App() {
     patch: Partial<DevotionalDay>
   ) => {
     if (!activePlan) return;
+    const targetDay = activePlan.days.find((d) => d.dayNumber === dayNumber);
+    if (targetDay && isDevotionalDayLocked(targetDay, { isAdmin })) {
+      showToast('Este día quedó bloqueado automáticamente porque no se completó en su fecha.');
+      return;
+    }
     const isTypingOnly =
       ('personalNote' in patch || 'reflectionAnswers' in patch) && !('completed' in patch) && !('highlighted' in patch);
     persistOwnProgress(
@@ -1287,26 +1420,32 @@ export default function App() {
         />
       )}
 
-      {bannerToast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-5 right-5 z-40 max-w-sm bg-[#1C1917] text-[#FAF8F4] px-4 py-3 rounded-xl shadow-lg flex items-start gap-3 text-xs sm:text-sm"
-        >
-          <Bell className="w-4 h-4 text-[#E9D18B] mt-0.5 shrink-0" aria-hidden="true" />
-          <span className="leading-snug">{bannerToast}</span>
-          <button
-            type="button"
-            onClick={() => setBannerToast(null)}
-            aria-label="Cerrar aviso"
-            className="text-[#A8A29E] hover:text-white shrink-0"
+      <AnimatePresence>
+        {bannerToast && (
+          <motion.div
+            initial={{ opacity: 0, y: 16, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.96 }}
+            transition={{ duration: 0.2 }}
+            role="status"
+            aria-live="polite"
+            className="fixed bottom-20 md:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-40 sm:max-w-sm bg-[#1C1917] text-[#FAF8F4] px-4 py-3 rounded-xl shadow-lg flex items-start justify-between gap-3 text-xs sm:text-sm"
           >
-            <X className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-        </div>
-      )}
+            <Bell className="w-4 h-4 text-[#E9D18B] mt-0.5 shrink-0" aria-hidden="true" />
+            <span className="leading-snug">{bannerToast}</span>
+            <button
+              type="button"
+              onClick={() => setBannerToast(null)}
+              aria-label="Cerrar aviso"
+              className="text-[#A8A29E] hover:text-white shrink-0"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      <main className="flex-1">
+      <main className="flex-1 w-full">
         {!authReady || isLoadingData ? (
           <div className="max-w-4xl mx-auto px-4 sm:px-6 py-20 text-center text-sm text-[#6B655E]">
             Cargando los devocionales del grupo...
@@ -1322,165 +1461,234 @@ export default function App() {
             onSignOut={handleSignOut}
           />
         ) : (
-          <>
-            {isAdmin && safeTab === 'create' && (
-              <PlanCreator
-                onGenerate={handleGeneratePlan}
-                isGenerating={isGenerating}
-                generationStage={generationStage}
-                errorMessage={generateError}
-                activePlan={activePlan}
-                onOpenActivePlan={() => {
-                  setSelectedDayNumber(1);
-                  setActiveTab('reader');
-                }}
-              />
-            )}
-
-            {safeTab === 'library' && (
-              <PlanLibrary
-                plans={libraryPlans}
-                activePlanId={activePlan?.id ?? null}
-                isAdmin={isAdmin}
-                isAreaLeader={Boolean(leaderArea)}
-                onSelectPlan={(planId) => {
-                  setActivePlanId(planId);
-                  setSelectedDayNumber(1);
-                  setActiveTab('reader');
-                }}
-                onTogglePublished={isAdmin ? handleTogglePublished : undefined}
-                onDeletePlan={isAdmin ? handleDeleteGroupDevotional : undefined}
-                onCreateNew={isAdmin ? () => setActiveTab('create') : undefined}
-              />
-            )}
-
-            {safeTab === 'area-selection' && leaderArea && (
-              <PlanLibrary
-                plans={availablePlans}
-                activePlanId={leaderArea.assignedDevotionalId || null}
-                isAdmin={false}
-                isAreaLeader
-                isAreaSelectionPage
-                assignedPlanId={leaderArea.assignedDevotionalId || ''}
-                onSelectPlan={(planId) => {
-                  setActivePlanId(planId);
-                  setSelectedDayNumber(1);
-                  setActiveTab('reader');
-                }}
-                onRemoveFromArea={async () => {
-                   const area = leaderArea;
-                   if (!area) return;
-                   try {
-                     await saveChurchAreaDevotional(area.id, '');
-                     setLeaderArea((current) => current?.id === area.id ? { ...current, assignedDevotionalId: '' } : current);
-                     setActivePlanId((current) => current === area.assignedDevotionalId ? null : current);
-                     showToast('Devocional quitado del equipo. Elige otro cuando quieras.');
-                   } catch (error) {
-                     console.error('Could not remove devotional from area:', error);
-                     showToast('No se pudo quitar el devocional. Revisa la conexión y vuelve a intentar.');
-                     throw error;
-                   }
-                 }}
-                 onAssignToArea={async (devotionalId) => {
-                  const selectedPlan = groupDevotionals.find((plan) => plan.id === devotionalId);
-                  if (!selectedPlan || !selectedPlan.published) {
-                    showToast('Ese devocional ya no está disponible para los encargados. Actualiza la lista.');
-                    throw new Error('Devotional is no longer available.');
-                  }
-                  try {
-                    await saveChurchAreaDevotional(leaderArea.id, devotionalId);
-                    setLeaderArea({ ...leaderArea, assignedDevotionalId: devotionalId });
-                    setActivePlanId(devotionalId);
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={safeTab}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+              className="w-full"
+            >
+              {isAdmin && safeTab === 'create' && (
+                <PlanCreator
+                  onGenerate={handleGeneratePlan}
+                  isGenerating={isGenerating}
+                  generationStage={generationStage}
+                  errorMessage={generateError}
+                  activePlan={activePlan}
+                  onOpenActivePlan={() => {
                     setSelectedDayNumber(1);
-                    showToast('Devocional elegido para tu equipo. También aparece en Mi lectura.');
-                  } catch (error) {
-                    console.error('Could not assign devotional to area:', error);
-                    showToast('No se pudo asignar el devocional. Revisa tu conexión y vuelve a intentar.');
-                    throw error;
+                    setActiveTab('reader');
+                  }}
+                />
+              )}
+
+              {safeTab === 'library' && (
+                <PlanLibrary
+                  plans={libraryPlans}
+                  activePlanId={activePlan?.id ?? null}
+                  isAdmin={isAdmin}
+                  isAreaLeader={Boolean(leaderArea)}
+                  onSelectPlan={(planId, dayNumber) => {
+                    const targetPlan = libraryPlans.find((p) => p.id === planId);
+                    const targetDay =
+                      dayNumber ??
+                      (targetPlan
+                        ? isAdmin
+                          ? 1
+                          : getFirstAccessibleDay(targetPlan, { isAdmin }).dayNumber
+                        : 1);
+                    setActivePlanId(planId);
+                    setSelectedDayNumber(targetDay);
+                    setActiveTab('reader');
+                  }}
+                  onEditPlan={
+                    isAdmin
+                      ? (planId) => {
+                          setActivePlanId(planId);
+                          setEditorInitialDay(1);
+                          setSelectedDayNumber(1);
+                          setActiveTab('editor');
+                        }
+                      : undefined
                   }
-                }}
-              />
-            )}
+                  onTogglePublished={isAdmin ? handleTogglePublished : undefined}
+                  onDeletePlan={isAdmin ? handleDeleteGroupDevotional : undefined}
+                  onCreateNew={isAdmin ? () => setActiveTab('create') : undefined}
+                />
+              )}
 
-            {safeTab === 'reader' && (
-              <PlanReader
-                plan={activePlan}
-                selectedDayNumber={selectedDayNumber}
-                userScopeId={userScopeId}
-                isAdmin={isAdmin}
-                onSelectDay={setSelectedDayNumber}
-                onUpdateDayProgress={handleUpdateDayProgress}
-                onUpdateDayContent={isAdmin ? handleUpdateDayContent : undefined}
-                onTogglePublished={isAdmin ? handleTogglePublished : undefined}
-                onOpenReminders={() => setActiveTab('reminders')}
-                onRefineDayWithAI={isAdmin ? handleRefineDayWithAI : undefined}
-                isTogglingPublish={isTogglingPublish}
-                isRefiningDay={isRefiningDay}
-                onFallbackAction={() => setActiveTab(isAdmin ? 'create' : 'library')}
-              />
-            )}
+              {safeTab === 'area-selection' && leaderArea && (
+                <PlanLibrary
+                  plans={availablePlans}
+                  activePlanId={leaderArea.assignedDevotionalId || null}
+                  isAdmin={false}
+                  isAreaLeader
+                  isAreaSelectionPage
+                  assignedPlanId={leaderArea.assignedDevotionalId || ''}
+                  onSelectPlan={(planId, dayNumber) => {
+                    const targetPlan = availablePlans.find((p) => p.id === planId);
+                    const targetDay =
+                      dayNumber ??
+                      (targetPlan
+                        ? getFirstAccessibleDay(targetPlan, { isAdmin: false }).dayNumber
+                        : 1);
+                    setActivePlanId(planId);
+                    setSelectedDayNumber(targetDay);
+                    setActiveTab('reader');
+                  }}
+                  onRemoveFromArea={async () => {
+                    const area = leaderArea;
+                    if (!area) return;
+                    try {
+                      await saveChurchAreaDevotional(area.id, '');
+                      setLeaderArea((current) => current?.id === area.id ? { ...current, assignedDevotionalId: '' } : current);
+                      setActivePlanId((current) => current === area.assignedDevotionalId ? null : current);
+                      showToast('Devocional quitado del equipo. Elige otro cuando quieras.');
+                    } catch (error) {
+                      console.error('Could not remove devotional from area:', error);
+                      showToast('No se pudo quitar el devocional. Revisa la conexión y vuelve a intentar.');
+                      throw error;
+                    }
+                  }}
+                  onAssignToArea={async (devotionalId) => {
+                    const selectedPlan = groupDevotionals.find((plan) => plan.id === devotionalId);
+                    if (!selectedPlan || !selectedPlan.published) {
+                      showToast('Ese devocional ya no está disponible para los encargados. Actualiza la lista.');
+                      throw new Error('Devotional is no longer available.');
+                    }
+                    try {
+                      await saveChurchAreaDevotional(leaderArea.id, devotionalId);
+                      setLeaderArea({ ...leaderArea, assignedDevotionalId: devotionalId });
+                      setActivePlanId(devotionalId);
+                      const matchedPlan = availablePlans.find((p) => p.id === devotionalId);
+                      setSelectedDayNumber(
+                        matchedPlan
+                          ? getFirstAccessibleDay(matchedPlan, { isAdmin: false }).dayNumber
+                          : 1
+                      );
+                      showToast('Devocional elegido para tu equipo. También aparece en Mi lectura.');
+                    } catch (error) {
+                      console.error('Could not assign devotional to area:', error);
+                      showToast('No se pudo asignar el devocional. Revisa tu conexión y vuelve a intentar.');
+                      throw error;
+                    }
+                  }}
+                />
+              )}
 
-            {(isAdmin || leaderArea) && safeTab === 'members' && (
-              <GroupMembersView
-                summaries={memberSummariesForView}
-                devotionals={isAdmin ? groupDevotionals : groupDevotionals.filter((item) => item.id === leaderArea?.assignedDevotionalId).map((item) => ({ ...item, published: true }))}
-                reportDevotionals={groupDevotionals.filter((item) => item.published)}
-                areas={isAdmin ? churchAreas : leaderArea ? [leaderArea] : []}
-                isAdmin={isAdmin}
-                isLoading={isLoadingMembers}
-                onRefresh={refreshMembersOverview}
-                onToggleMemberActive={isAdmin ? handleToggleMemberAccess : undefined}
-                onDeleteMember={isAdmin ? handleDeleteMember : undefined}
-                title={leaderArea ? `Seguimiento de ${leaderArea.name}` : undefined}
-                description={leaderArea ? `Miembros asignados a ${leaderArea.name} y su avance en el devocional de esta semana.` : undefined}
-              />
-            )}
+              {safeTab === 'reader' && (
+                <PlanReader
+                  plan={activePlan}
+                  selectedDayNumber={selectedDayNumber}
+                  userScopeId={userScopeId}
+                  isAdmin={isAdmin}
+                  onSelectDay={setSelectedDayNumber}
+                  onUpdateDayProgress={handleUpdateDayProgress}
+                  onUpdateDayContent={isAdmin ? handleUpdateDayContent : undefined}
+                  onOpenEditor={
+                    isAdmin
+                      ? (dayNumber) => {
+                          setEditorInitialDay(dayNumber);
+                          setActiveTab('editor');
+                        }
+                      : undefined
+                  }
+                  onTogglePublished={isAdmin ? handleTogglePublished : undefined}
+                  onOpenReminders={() => setActiveTab('reminders')}
+                  onRefineDayWithAI={isAdmin ? handleRefineDayWithAI : undefined}
+                  onRepairPlanQuizzes={isAdmin ? handleRepairPlanQuizzes : undefined}
+                  isTogglingPublish={isTogglingPublish}
+                  isRefiningDay={isRefiningDay}
+                  isRepairingQuizzes={Boolean(activePlan && repairingPlanId === activePlan.id)}
+                  onFallbackAction={() => setActiveTab(isAdmin ? 'create' : 'library')}
+                />
+              )}
 
-            {!isAdmin && safeTab === 'verses' && (
-              <HighlightedVersesView
-                verses={allHighlightedVerses}
-                onAddCustomVerse={handleAddCustomVerse}
-                onRemoveVerse={handleRemoveHighlightedVerse}
-                onJumpToPlanDay={(planId, dayNumber) => {
-                  setActivePlanId(planId);
-                  setSelectedDayNumber(dayNumber);
-                  setActiveTab('reader');
-                }}
-              />
-            )}
+              {isAdmin && safeTab === 'editor' && (
+                <DevotionalEditor
+                  plan={activePlan}
+                  initialDayNumber={editorInitialDay}
+                  isSaving={isSavingEditor}
+                  onSavePlan={handleSaveEditedPlan}
+                  onClose={() => setActiveTab('reader')}
+                />
+              )}
 
-            {safeTab === 'settings' && (
-              <SettingsView
-                isAdmin={isAdmin}
-                currentName={accountDisplayName || userDisplayLabel || ''}
-                isSavingName={isSavingAccountName}
-                onSaveName={handleSaveAccountName}
-                areas={churchAreas}
-                members={groupMembers}
-                devotionals={groupDevotionals}
-                onCreateArea={handleCreateChurchArea}
-                onAssignAreaLeader={handleAssignAreaLeader}
-                onAssignMemberArea={handleAssignMemberArea}
-                onClearAreaDevotional={handleClearAreaDevotional}
-              />
-            )}
+              {(isAdmin || leaderArea) && safeTab === 'members' && (
+                <GroupMembersView
+                  summaries={memberSummariesForView}
+                  devotionals={isAdmin ? groupDevotionals : groupDevotionals.filter((item) => item.id === leaderArea?.assignedDevotionalId).map((item) => ({ ...item, published: true }))}
+                  reportDevotionals={groupDevotionals.filter((item) => item.published)}
+                  areas={isAdmin ? churchAreas : leaderArea ? [leaderArea] : []}
+                  isAdmin={isAdmin}
+                  isLoading={isLoadingMembers}
+                  onRefresh={refreshMembersOverview}
+                  onToggleMemberActive={isAdmin ? handleToggleMemberAccess : undefined}
+                  onDeleteMember={isAdmin ? handleDeleteMember : undefined}
+                  onRepairPlanQuizzes={isAdmin ? handleRepairPlanQuizzes : undefined}
+                  repairingPlanId={repairingPlanId}
+                  title={leaderArea ? `Seguimiento de ${leaderArea.name}` : undefined}
+                  description={leaderArea ? `Miembros asignados a ${leaderArea.name} y su avance en el devocional de esta semana.` : undefined}
+                />
+              )}
 
-            {safeTab === 'reminders' && (
-              <RemindersCenter
-                plans={mergedPlans}
-                permissionState={permissionState}
-                onRequestPermission={handleRequestPushPermission}
-                onTestPushNotification={handleTestPushNotification}
-                onUpdatePlanReminder={handleUpdatePlanReminder}
-                lastNotificationPreview={lastNotificationPreview}
-              />
-            )}
-          </>
+              {!isAdmin && safeTab === 'verses' && (
+                <HighlightedVersesView
+                  verses={allHighlightedVerses}
+                  onAddCustomVerse={handleAddCustomVerse}
+                  onRemoveVerse={handleRemoveHighlightedVerse}
+                  onJumpToPlanDay={(planId, dayNumber) => {
+                    const targetPlan = libraryPlans.find((p) => p.id === planId);
+                    const targetDay = targetPlan?.days.find((d) => d.dayNumber === dayNumber);
+                    if (targetPlan && targetDay && isDevotionalDayLocked(targetDay, { isAdmin })) {
+                      showToast('Ese día quedó bloqueado porque no se completó en su fecha.');
+                      setActivePlanId(planId);
+                      setSelectedDayNumber(getFirstAccessibleDay(targetPlan, { isAdmin }).dayNumber);
+                      setActiveTab('reader');
+                      return;
+                    }
+                    setActivePlanId(planId);
+                    setSelectedDayNumber(dayNumber);
+                    setActiveTab('reader');
+                  }}
+                />
+              )}
+
+              {safeTab === 'settings' && (
+                <SettingsView
+                  isAdmin={isAdmin}
+                  currentName={accountDisplayName || userDisplayLabel || ''}
+                  isSavingName={isSavingAccountName}
+                  onSaveName={handleSaveAccountName}
+                  areas={churchAreas}
+                  members={groupMembers}
+                  devotionals={groupDevotionals}
+                  onCreateArea={handleCreateChurchArea}
+                  onAssignAreaLeader={handleAssignAreaLeader}
+                  onAssignMemberArea={handleAssignMemberArea}
+                  onClearAreaDevotional={handleClearAreaDevotional}
+                />
+              )}
+
+              {safeTab === 'reminders' && (
+                <RemindersCenter
+                  plans={mergedPlans}
+                  permissionState={permissionState}
+                  onRequestPermission={handleRequestPushPermission}
+                  onTestPushNotification={handleTestPushNotification}
+                  onUpdatePlanReminder={handleUpdatePlanReminder}
+                  lastNotificationPreview={lastNotificationPreview}
+                />
+              )}
+            </motion.div>
+          </AnimatePresence>
         )}
       </main>
 
-      <footer className="border-t border-[#E6E0D6] py-6 px-4 sm:px-6 text-xs text-[#6B655E]">
-        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
+      <footer className={`border-t border-[#E6E0D6] py-6 px-4 sm:px-6 text-xs text-[#6B655E] ${safeTab !== 'editor' && isAuthenticated && !memberPaused ? 'pb-24 md:pb-6' : ''}`}>
+        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
           <span>Fuego Nuevo · Devocionales semanales para tu grupo</span>
           <span>Lectura serena, versículos destacados y seguimiento personal</span>
         </div>

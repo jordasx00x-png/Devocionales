@@ -202,7 +202,7 @@
     },
     "MemberPrivateReflections": {
       "title": "MemberPrivateReflections",
-      "description": "Strictly owner-only answers to personal meditation questions (blocked from Admin and all other members).",
+      "description": "Personal meditation question answers (readable only by the owner and the verified Admin; blocked from area leaders and other members).",
       "type": "object",
       "properties": {
         "planId": {
@@ -300,15 +300,57 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ChurchArea": {
+      "title": "ChurchArea",
+      "description": "Church area/group managed by an area leader with an optional weekly assigned devotional.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "leaderUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "assignedDevotionalId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "leaderUid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/admins/{uid}": {
       "description": "Admin role marker documents (read-only lookup; bootstrapped via admin email jordasx00x@gmail.com)."
     },
+    "/churchAreas/{areaId}": {
+      "schema": { "$ref": "#/entities/ChurchArea" },
+      "description": "Church areas/groups with an assigned area leader and weekly devotional selection."
+    },
+    "/removedMembers/{uid}": {
+      "description": "Blocked/removed member UIDs maintained by the admin."
+    },
     "/members/{uid}": {
       "schema": { "$ref": "#/entities/GroupMember" },
-      "description": "Church group member roster (listable by admin only; members can only read their own record)."
+      "description": "Church group member roster (listable by admin or area leader; members can only read their own record)."
     },
     "/groupDevotionals/{planId}": {
       "schema": { "$ref": "#/entities/GroupDevotional" },
@@ -320,11 +362,11 @@
     },
     "/users/{userId}/progress/{planId}": {
       "schema": { "$ref": "#/entities/MemberPlanProgress" },
-      "description": "Member devotional completions, highlights, reminders, and comprehension quiz answers (readable by owner and admin for compliance)."
+      "description": "Member devotional completions, highlights, reminders, and comprehension quiz answers (readable by owner, area leader, and admin for compliance)."
     },
     "/users/{userId}/privateReflections/{planId}": {
       "schema": { "$ref": "#/entities/MemberPrivateReflections" },
-      "description": "Strictly owner-only answers to personal meditation questions. Denied to Admin and all other users."
+      "description": "Personal answers to meditation questions. Readable by the owner and Admin; strictly denied to area leaders (encargados) and all other members."
     },
     "/users/{userId}/verses/{verseId}": {
       "schema": { "$ref": "#/entities/HighlightedVerse" },

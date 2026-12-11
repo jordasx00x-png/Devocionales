@@ -79,7 +79,7 @@ export function HighlightedVersesView({
   };
 
   return (
-    <section className="max-w-6xl mx-auto px-4 sm:px-6 py-10 lg:py-12 space-y-8">
+    <section className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-10 lg:py-12 space-y-6 sm:space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#E6E0D6] pb-6">
         <div className="space-y-1.5">
           <h1 className="font-editorial text-3xl sm:text-4xl font-medium text-[#1C1917]">
@@ -212,7 +212,7 @@ export function HighlightedVersesView({
           />
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-[#F2EDE4] rounded-lg self-start">
+        <div className="flex items-center gap-1 p-1 bg-[#F2EDE4] rounded-lg w-full sm:w-auto overflow-x-auto no-scrollbar">
           {(
             [
               { id: 'all', label: 'Todos' },
@@ -226,7 +226,7 @@ export function HighlightedVersesView({
               type="button"
               onClick={() => setToneFilter(tab.id)}
               aria-pressed={toneFilter === tab.id}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              className={`flex-1 sm:flex-initial px-3 py-2 min-h-[38px] text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                 toneFilter === tab.id
                   ? 'bg-white text-[#1C1917] shadow-xs'
                   : 'text-[#57534E] hover:text-[#1C1917]'

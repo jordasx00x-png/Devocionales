@@ -944,7 +944,8 @@ export async function toggleMemberActive(memberUid: string, active: boolean): Pr
 }
 
 export async function fetchMembersComplianceForAdmin(
-  members: GroupMemberRecord[]
+  members: GroupMemberRecord[],
+  includePrivateReflections = false
 ): Promise<MemberComplianceSummary[]> {
   const summaries: MemberComplianceSummary[] = [];
   const batchSize = 8;
@@ -952,10 +953,23 @@ export async function fetchMembersComplianceForAdmin(
     const batch = await Promise.all(
       members.slice(offset, offset + batchSize).map(async (member) => {
         try {
-          const progressByPlanId = await fetchMemberProgressMap(member.uid);
-          return { member, progressByPlanId };
+          const [progressByPlanId, privateReflectionsByPlanId] = await Promise.all([
+            fetchMemberProgressMap(member.uid),
+            includePrivateReflections
+              ? fetchMemberPrivateReflectionsMap(member.uid).catch(() => ({}))
+              : Promise.resolve(undefined),
+          ]);
+          return {
+            member,
+            progressByPlanId,
+            ...(includePrivateReflections ? { privateReflectionsByPlanId } : {}),
+          };
         } catch {
-          return { member, progressByPlanId: {} };
+          return {
+            member,
+            progressByPlanId: {},
+            ...(includePrivateReflections ? { privateReflectionsByPlanId: {} } : {}),
+          };
         }
       })
     );

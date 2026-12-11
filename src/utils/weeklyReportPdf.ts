@@ -133,7 +133,7 @@ function buildPdfBytes(input: WeeklyReportPdfInput): Uint8Array {
 }
 
 export function downloadWeeklyReportPdf(input: WeeklyReportPdfInput): void {
-  const blob = new Blob([buildPdfBytes(input)], { type: 'application/pdf' });
+  const blob = new Blob([buildPdfBytes(input).slice()], { type: 'application/pdf' });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
