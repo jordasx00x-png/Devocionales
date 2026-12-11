@@ -1,0 +1,60 @@
+name: Enviar reportes semanales de devocionales
+
+on:
+  schedule:
+    - cron: '0 14 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-devotional-reports
+  cancel-in-progress: false
+
+jobs:
+  send-reports:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      - name: Preparar Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Revisar configuración de envío
+        id: report-config
+        shell: bash
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          REPORT_SMTP_HOST: ${{ secrets.REPORT_SMTP_HOST }}
+          REPORT_SMTP_PORT: ${{ secrets.REPORT_SMTP_PORT }}
+          REPORT_SMTP_USER: ${{ secrets.REPORT_SMTP_USER }}
+          REPORT_SMTP_PASSWORD: ${{ secrets.REPORT_SMTP_PASSWORD }}
+          REPORT_FROM_EMAIL: ${{ secrets.REPORT_FROM_EMAIL }}
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ] || [ -z "$REPORT_SMTP_HOST" ] || [ -z "$REPORT_SMTP_PORT" ] || [ -z "$REPORT_SMTP_USER" ] || [ -z "$REPORT_SMTP_PASSWORD" ] || [ -z "$REPORT_FROM_EMAIL" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Faltan secretos del servicio de reportes. Se omitió este envío."
+            echo "Configura los secretos FIREBASE_SERVICE_ACCOUNT_JSON y REPORT_SMTP_* para activar los correos." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Instalar dependencias del informe
+        if: steps.report-config.outputs.configured == 'true'
+        run: npm install --prefix reports --no-audit --no-fund
+
+      - name: Crear PDF y enviar los correos
+        if: steps.report-config.outputs.configured == 'true'
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          REPORT_SMTP_HOST: ${{ secrets.REPORT_SMTP_HOST }}
+          REPORT_SMTP_PORT: ${{ secrets.REPORT_SMTP_PORT }}
+          REPORT_SMTP_USER: ${{ secrets.REPORT_SMTP_USER }}
+          REPORT_SMTP_PASSWORD: ${{ secrets.REPORT_SMTP_PASSWORD }}
+          REPORT_FROM_EMAIL: ${{ secrets.REPORT_FROM_EMAIL }}
+          ADMIN_REPORT_EMAILS: ${{ secrets.ADMIN_REPORT_EMAILS }}
+        run: node reports/sendWeeklyReports.js

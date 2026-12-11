@@ -12,7 +12,7 @@ const rawSeedPlans = [
     estimatedMinutes: 15,
     bibleVersion: 'Reina-Valera 1960',
     weeklySummary:
-      'A lo largo de siete días recorreremos salmos de lamentación, peregrinaje y confianza para descubrir que la paz bíblica no consiste en huir del conflicto, sino en reordenar el corazón delante de quien gobierna la historia.',
+      'A lo largo de seis días recorreremos salmos de lamentación, peregrinaje y confianza para descubrir que la paz bíblica no consiste en huir del conflicto, sino en reordenar el corazón delante de quien gobierna la historia.',
     reminder: {
       enabled: true,
       time: '07:30',

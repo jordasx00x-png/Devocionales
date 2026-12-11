@@ -140,11 +140,11 @@ service cloud.firestore {
     function isValidPlanDays(days) {
       return days is list
         && days.size() >= 1
-        && days.size() <= 7
+        && days.size() <= 6
         && days[0] is map
         && days[0].keys().hasAll(['dayNumber', 'dayLabel', 'title', 'keyVerseRef', 'keyVerseText', 'passageRef', 'passageContext', 'crossReferences', 'reflection', 'questions', 'comprehensionQuiz', 'prayer', 'actionStep', 'completed', 'highlighted', 'highlightTone', 'personalNote'])
         && days[0].keys().hasOnly(['dayNumber', 'dayLabel', 'title', 'keyVerseRef', 'keyVerseText', 'passageRef', 'passageContext', 'crossReferences', 'reflection', 'questions', 'comprehensionQuiz', 'prayer', 'actionStep', 'completed', 'highlighted', 'highlightTone', 'personalNote'])
-        && days[0].dayNumber is number && days[0].dayNumber >= 1 && days[0].dayNumber <= 7
+        && days[0].dayNumber is number && days[0].dayNumber >= 1 && days[0].dayNumber <= 6
         && days[0].dayLabel is string && days[0].dayLabel.size() <= 30
         && days[0].title is string && days[0].title.size() <= 140
         && days[0].keyVerseRef is string && days[0].keyVerseRef.size() <= 80
@@ -167,11 +167,11 @@ service cloud.firestore {
     function isValidGroupDays(days) {
       return days is list
         && days.size() >= 1
-        && days.size() <= 7
+        && days.size() <= 6
         && days[0] is map
         && days[0].keys().hasAll(['dayNumber', 'dayLabel', 'title', 'keyVerseRef', 'keyVerseText', 'passageRef', 'passageContext', 'crossReferences', 'reflection', 'questions', 'comprehensionQuiz', 'prayer', 'actionStep'])
         && days[0].keys().hasOnly(['dayNumber', 'dayLabel', 'title', 'keyVerseRef', 'keyVerseText', 'passageRef', 'passageContext', 'crossReferences', 'reflection', 'questions', 'comprehensionQuiz', 'prayer', 'actionStep'])
-        && days[0].dayNumber is number && days[0].dayNumber >= 1 && days[0].dayNumber <= 7
+        && days[0].dayNumber is number && days[0].dayNumber >= 1 && days[0].dayNumber <= 6
         && days[0].dayLabel is string && days[0].dayLabel.size() <= 30
         && days[0].title is string && days[0].title.size() <= 140
         && days[0].keyVerseRef is string && days[0].keyVerseRef.size() <= 80
@@ -189,17 +189,28 @@ service cloud.firestore {
     function isValidMemberProgressDays(days) {
       return days is list
         && days.size() >= 1
-        && days.size() <= 7
+        && days.size() <= 6
         && days[0] is map
         && days[0].keys().hasAll(['dayNumber', 'completed', 'highlighted', 'highlightTone', 'personalNote', 'quizAnswers', 'reflectionCompleted'])
-        && days[0].keys().hasOnly(['dayNumber', 'completed', 'highlighted', 'highlightTone', 'personalNote', 'quizAnswers', 'reflectionCompleted'])
-        && days[0].dayNumber is number && days[0].dayNumber >= 1 && days[0].dayNumber <= 7
+        && days[0].keys().hasOnly(['dayNumber', 'completed', 'completedAt', 'highlighted', 'highlightTone', 'personalNote', 'quizAnswers', 'quizAnsweredAt', 'reflectionCompleted', 'reflectionCompletedAt'])
+        && days[0].dayNumber is number && days[0].dayNumber >= 1 && days[0].dayNumber <= 6
         && days[0].completed is bool
         && days[0].highlighted is bool
         && days[0].highlightTone in ['amber', 'sage', 'stone']
         && days[0].personalNote is string && days[0].personalNote.size() <= 600
         && days[0].quizAnswers is list && days[0].quizAnswers.size() <= 5
-        && (days[0].quizAnswers.size() == 0 || (days[0].quizAnswers[0] is int && days[0].quizAnswers[0] >= -1 && days[0].quizAnswers[0] <= 3));
+        && (days[0].quizAnswers.size() == 0 || (days[0].quizAnswers[0] is int && days[0].quizAnswers[0] >= -1 && days[0].quizAnswers[0] <= 3))
+        && (!('completedAt' in days[0]) || (days[0].completedAt is string && days[0].completedAt.size() <= 30))
+        && (!('reflectionCompletedAt' in days[0]) || (days[0].reflectionCompletedAt is string && days[0].reflectionCompletedAt.size() <= 30))
+        && (!('quizAnsweredAt' in days[0]) || (
+          days[0].quizAnsweredAt is list
+          && days[0].quizAnsweredAt.size() <= 5
+          && (days[0].quizAnsweredAt.size() < 1 || (days[0].quizAnsweredAt[0] is string && days[0].quizAnsweredAt[0].size() <= 30))
+          && (days[0].quizAnsweredAt.size() < 2 || (days[0].quizAnsweredAt[1] is string && days[0].quizAnsweredAt[1].size() <= 30))
+          && (days[0].quizAnsweredAt.size() < 3 || (days[0].quizAnsweredAt[2] is string && days[0].quizAnsweredAt[2].size() <= 30))
+          && (days[0].quizAnsweredAt.size() < 4 || (days[0].quizAnsweredAt[3] is string && days[0].quizAnsweredAt[3].size() <= 30))
+          && (days[0].quizAnsweredAt.size() < 5 || (days[0].quizAnsweredAt[4] is string && days[0].quizAnsweredAt[4].size() <= 30))
+        ));
     }
 
     function isValidMemberProgress(data, userId, planId) {
@@ -210,7 +221,7 @@ service cloud.firestore {
         && isValidId(data.ownerId)
         && data.ownerId == userId
         && data.ownerId == request.auth.uid
-        && data.completedCount is number && data.completedCount >= 0 && data.completedCount <= 7
+        && data.completedCount is number && data.completedCount >= 0 && data.completedCount <= 6
         && isValidMemberProgressDays(data.days)
         && isValidReminder(data.reminder)
         && data.createdAt is timestamp
@@ -220,11 +231,11 @@ service cloud.firestore {
     function isValidPrivateReflectionDays(days) {
       return days is list
         && days.size() >= 1
-        && days.size() <= 7
+        && days.size() <= 6
         && days[0] is map
         && days[0].keys().hasAll(['dayNumber', 'answers'])
         && days[0].keys().hasOnly(['dayNumber', 'answers'])
-        && days[0].dayNumber is int && days[0].dayNumber >= 1 && days[0].dayNumber <= 7
+        && days[0].dayNumber is int && days[0].dayNumber >= 1 && days[0].dayNumber <= 6
         && days[0].answers is list && days[0].answers.size() <= 5
         && (days[0].answers.size() == 0 || (days[0].answers[0] is string && days[0].answers[0].size() <= 1000));
     }
@@ -486,10 +497,14 @@ service cloud.firestore {
           && isOwner(userId);
       }
 
-      // Strictly owner-only answers to personal meditation questions (admin cannot read)
+      // Private meditation answers: members keep them private from other members and leaders.
+      // The admin may read them only for the requested administrative review screen.
       match /privateReflections/{planId} {
-        allow get: if isValidId(userId) && isValidId(planId) && isOwner(userId);
-        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow get: if isValidId(userId) && isValidId(planId)
+          && (isOwner(userId) || (isAdmin() && resource.data.ownerId == userId));
+        allow list: if isValidId(userId)
+          && ((isOwner(userId) && resource.data.ownerId == request.auth.uid)
+            || (isAdmin() && resource.data.ownerId == userId));
         allow create: if isVerifiedUser()
           && isValidId(userId)
           && isValidId(planId)
