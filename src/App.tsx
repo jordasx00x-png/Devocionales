@@ -435,9 +435,22 @@ export default function App() {
     );
   }, [groupDevotionals, memberProgressMap, memberPrivateReflectionsMap, isAdmin, memberArea, leaderArea]);
 
+  // Admins and area leaders can browse the full library, including drafts.
+  // Regular members only receive the plan assigned/published for their area.
+  const libraryPlans = useMemo(() => {
+    if (!leaderArea || isAdmin) return mergedPlans;
+    return groupDevotionals.map((gd) =>
+      mergeGroupDevotionalWithProgress(
+        gd,
+        memberProgressMap[gd.id],
+        memberPrivateReflectionsMap[gd.id]
+      )
+    );
+  }, [groupDevotionals, mergedPlans, memberProgressMap, memberPrivateReflectionsMap, isAdmin, leaderArea]);
+
   const activePlan = useMemo(
-    () => mergedPlans.find((p) => p.id === activePlanId) || mergedPlans[0] || null,
-    [mergedPlans, activePlanId]
+    () => libraryPlans.find((p) => p.id === activePlanId) || mergedPlans[0] || libraryPlans[0] || null,
+    [libraryPlans, mergedPlans, activePlanId]
   );
 
   const allHighlightedVerses = useMemo(() => {
@@ -1204,7 +1217,7 @@ export default function App() {
 
             {safeTab === 'library' && (
               <PlanLibrary
-                plans={mergedPlans}
+                plans={libraryPlans}
                 activePlanId={activePlan?.id ?? null}
                 isAdmin={isAdmin}
                 onSelectPlan={(planId) => {
