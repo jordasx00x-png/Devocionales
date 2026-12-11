@@ -377,7 +377,7 @@ service cloud.firestore {
 
     match /members/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
-      allow list: if isAdmin() || isAreaLeader(resource.data.areaId);
+      allow list: if isAdmin() || (resource.data.areaId is string && isAreaLeader(resource.data.areaId));
       allow create: if isVerifiedUser()
         && isValidId(uid)
         && isOwner(uid)
@@ -395,6 +395,7 @@ service cloud.firestore {
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'areaId', 'updatedAt']))
           || (isVerifiedUser() && isOwner(uid) && incoming().active == existing().active && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+          || (isVerifiedUser() && isOwner(uid) && incoming().active == existing().active && incoming().role == existing().role && incoming().areaId is string && exists(/databases/$(database)/documents/churchAreas/$(incoming().areaId)) && get(/databases/$(database)/documents/churchAreas/$(incoming().areaId)).data.leaderUid == uid && incoming().diff(existing()).affectedKeys().hasOnly(['areaId', 'updatedAt']))
         );
       allow delete: if isAdmin() && isValidId(uid);
     }
