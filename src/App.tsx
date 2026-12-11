@@ -298,7 +298,8 @@ export default function App() {
             console.error('Could not load group devotionals from Firestore:', devotionalResult.reason);
           }
           const cached = loadPersistedGroupDevotionals();
-          const visible = adminFlag ? cached : cached.filter((p) => p.published);
+          const areaScopedMember = Boolean(currentLeaderArea || currentMemberArea?.leaderUid);
+          const visible = adminFlag ? cached : areaScopedMember ? [] : cached.filter((p) => p.published);
           setGroupDevotionals(visible);
           setActivePlanId((curr) => (currentMemberArea || currentLeaderArea)?.assignedDevotionalId || curr || visible[0]?.id || null);
         }
