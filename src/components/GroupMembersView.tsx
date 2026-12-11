@@ -1,15 +1,20 @@
 import { useState } from 'react';
-import { Check, CheckCircle2, Eye, RefreshCw, ShieldCheck, Trash2, UserCheck, UserX, X, XCircle } from 'lucide-react';
-import type { GroupDevotional, GroupMemberRecord, MemberComplianceSummary } from '../types/devotional';
+import { Check, CheckCircle2, Eye, Loader2, RefreshCw, ShieldCheck, Trash2, UserCheck, UserX, X, XCircle } from 'lucide-react';
+import type { ChurchArea, GroupDevotional, GroupMemberRecord, MemberComplianceSummary, MemberPrivateReflections } from '../types/devotional';
+import { WeeklyReportDownload } from './WeeklyReportDownload';
 import { summarizeMemberPlanQuiz } from '../utils/planLogic';
 
 interface GroupMembersViewProps {
   summaries: MemberComplianceSummary[];
   devotionals: GroupDevotional[];
+  reportDevotionals?: GroupDevotional[];
+  areas?: ChurchArea[];
+  isAdmin?: boolean;
   isLoading: boolean;
   onRefresh: () => Promise<void>;
   onToggleMemberActive?: (uid: string, nextActive: boolean) => Promise<void>;
   onDeleteMember?: (uid: string) => Promise<void>;
+  onViewMeditationAnswers?: (uid: string) => Promise<Record<string, MemberPrivateReflections>>;
   title?: string;
   description?: string;
 }
@@ -17,14 +22,18 @@ interface GroupMembersViewProps {
 export function GroupMembersView({
   summaries,
   devotionals,
+  reportDevotionals = [],
+  areas = [],
+  isAdmin = false,
   isLoading,
   onRefresh,
   onToggleMemberActive,
   onDeleteMember,
+  onViewMeditationAnswers,
   title = 'Miembros del grupo',
   description = 'Revisa el avance de los miembros.',
 }: GroupMembersViewProps) {
-  const publishedPlans = devotionals.filter((d) => d.published);
+  const publishedPlans = devotionals.filter((d) => isAdmin || d.published);
   const [memberToDelete, setMemberToDelete] = useState<GroupMemberRecord | null>(null);
   const [deletingMemberUid, setDeletingMemberUid] = useState<string | null>(null);
   const [selectedAudit, setSelectedAudit] = useState<{
@@ -32,6 +41,14 @@ export function GroupMembersView({
     planTitle: string;
     audit: ReturnType<typeof summarizeMemberPlanQuiz>;
   } | null>(null);
+  const [selectedMeditation, setSelectedMeditation] = useState<{
+    memberName: string;
+    plan: GroupDevotional;
+    reflections?: MemberPrivateReflections;
+    error?: string;
+  } | null>(null);
+  const [loadingMeditationUid, setLoadingMeditationUid] = useState<string | null>(null);
+  const reportPlanList = reportDevotionals.length > 0 ? reportDevotionals : devotionals;
 
   return (
     <section className="max-w-6xl mx-auto px-4 sm:px-6 py-10 lg:py-12 space-y-8">
@@ -45,7 +62,15 @@ export function GroupMembersView({
           </p>
         </div>
 
-        <button
+        <div className="flex flex-wrap items-center gap-2">
+          <WeeklyReportDownload
+            summaries={summaries}
+            devotionals={reportPlanList}
+            areas={areas}
+            title={isAdmin ? 'Fuego Nuevo · Reporte general' : 'Fuego Nuevo · ' + title}
+            isLoading={isLoading}
+          />
+          <button
           type="button"
           onClick={() => void onRefresh()}
           disabled={isLoading}
@@ -53,7 +78,8 @@ export function GroupMembersView({
         >
           <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
           <span>Actualizar lista</span>
-        </button>
+          </button>
+        </div>
       </div>
 
       {summaries.length === 0 ? (
@@ -69,7 +95,7 @@ export function GroupMembersView({
         <div className="space-y-4">
           {summaries.map(({ member, progressByPlanId }) => {
             const totalPublished = publishedPlans.length;
-            const totalDaysTarget = totalPublished * 7;
+            const totalDaysTarget = totalPublished * 6;
             const totalCompletedDays = publishedPlans.reduce((sum, plan) => {
               const prog = progressByPlanId[plan.id];
               return sum + (prog?.completedCount ?? 0);
@@ -108,7 +134,7 @@ export function GroupMembersView({
                       {publishedPlans.map((plan) => {
                         const prog = progressByPlanId[plan.id];
                         const done = prog?.completedCount ?? 0;
-                        const total = plan.days.length || 7;
+                        const total = plan.days.length || 6;
                         const pct = Math.round((done / total) * 100);
                         const quizSummary = summarizeMemberPlanQuiz(plan, prog);
                         return (
@@ -160,8 +186,42 @@ export function GroupMembersView({
                                 className="inline-flex items-center gap-1 text-[#234232] hover:text-[#1A3326] font-medium shrink-0 underline decoration-[#A8C5B5] underline-offset-2"
                               >
                                 <Eye className="w-3 h-3" aria-hidden="true" />
-                                <span>Ver 5 preguntas</span>
+                                <span>Ver respuestas</span>
                               </button>
+                              {isAdmin && onViewMeditationAnswers && (
+                                <button
+                                  type="button"
+                                  disabled={loadingMeditationUid === member.uid}
+                                  onClick={async () => {
+                                    setLoadingMeditationUid(member.uid);
+                                    try {
+                                      const privateMap = await onViewMeditationAnswers(member.uid);
+                                      setSelectedMeditation({
+                                        memberName: member.displayName,
+                                        plan,
+                                        reflections: privateMap[plan.id],
+                                      });
+                                    } catch (error) {
+                                      console.error('Could not load private meditation answers:', error);
+                                      setSelectedMeditation({
+                                        memberName: member.displayName,
+                                        plan,
+                                        error: 'No se pudieron cargar las respuestas. Revisa los permisos de Firebase y vuelve a intentar.',
+                                      });
+                                    } finally {
+                                      setLoadingMeditationUid(null);
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 text-[#234232] hover:text-[#1A3326] font-medium shrink-0 underline decoration-[#A8C5B5] underline-offset-2 disabled:opacity-60"
+                                >
+                                  {loadingMeditationUid === member.uid ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                                  ) : (
+                                    <Eye className="w-3 h-3" aria-hidden="true" />
+                                  )}
+                                  <span>{loadingMeditationUid === member.uid ? 'Cargando…' : 'Ver meditación'}</span>
+                                </button>
+                              )}
                             </div>
                           </div>
                         );
@@ -307,7 +367,7 @@ export function GroupMembersView({
             <div className="px-5 sm:px-6 py-3 bg-[#FAF8F4] border-b border-[#E6E0D6] flex items-center justify-between gap-3 text-xs">
               <div className="flex items-center gap-2 text-[#234232] font-medium">
                 <ShieldCheck className="w-4 h-4 shrink-0 text-[#234232]" aria-hidden="true" />
-                <span>Privacidad protegida: Las 3 preguntas de meditación son personales del miembro y no son accesibles para el administrador.</span>
+                <span>Este panel muestra respuestas de comprensión. Las respuestas escritas de meditación se consultan aparte y solo las ve administración.</span>
               </div>
               <span className="font-medium text-[#1C1917] shrink-0 tabular-nums">
                 {selectedAudit.audit.correctCount} / {selectedAudit.audit.totalQuestions} aciertos
@@ -366,6 +426,71 @@ export function GroupMembersView({
               <button
                 type="button"
                 onClick={() => setSelectedAudit(null)}
+                className="px-4 py-2 text-sm font-medium border border-[#D8D0C3] bg-white rounded-lg text-[#1C1917] hover:bg-[#F3EFE6] transition-colors"
+              >
+                Cerrar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isAdmin && selectedMeditation && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="meditation-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs"
+          onClick={() => setSelectedMeditation(null)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-3xl w-full max-h-[88vh] overflow-hidden shadow-2xl border border-[#E6E0D6] flex flex-col"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="p-5 sm:p-6 border-b border-[#E6E0D6] flex items-start justify-between gap-4">
+              <div>
+                <h3 id="meditation-modal-title" className="font-editorial text-xl sm:text-2xl font-medium text-[#1C1917]">
+                  Respuestas para meditar
+                </h3>
+                <p className="text-xs sm:text-sm text-[#57534E] mt-0.5">
+                  Miembro: <strong className="text-[#1C1917]">{selectedMeditation.memberName}</strong> · Devocional: {selectedMeditation.plan.title}
+                </p>
+                <p className="text-xs text-[#6B655E] mt-2">Vista exclusiva para administración. No se incluyen estas respuestas en los reportes PDF.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedMeditation(null)}
+                aria-label="Cerrar ventana"
+                className="p-1.5 text-[#57534E] hover:text-[#1C1917] rounded-lg hover:bg-[#F3EFE6] transition-colors"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="p-5 sm:p-6 overflow-y-auto space-y-5">
+              {selectedMeditation.error ? (
+                <p role="alert" className="text-sm text-[#8C2D19]">{selectedMeditation.error}</p>
+              ) : selectedMeditation.plan.days.filter((day) => day.questions.length > 0).map((day) => {
+                const answerSet = selectedMeditation.reflections?.days.find((entry) => entry.dayNumber === day.dayNumber)?.answers || [];
+                return (
+                  <section key={day.dayNumber} className="border border-[#EAE5DC] rounded-xl p-4 space-y-3">
+                    <h4 className="font-medium text-[#1C1917]">Día {day.dayNumber} · {day.title}</h4>
+                    {day.questions.map((question, index) => (
+                      <div key={index} className="rounded-lg bg-[#FAF8F4] p-3 space-y-1.5">
+                        <p className="text-xs font-medium text-[#57534E]">Pregunta {index + 1}: {question}</p>
+                        <p className="text-sm text-[#1C1917] whitespace-pre-wrap">{answerSet[index]?.trim() || 'Sin respuesta registrada.'}</p>
+                      </div>
+                    ))}
+                  </section>
+                );
+              })}
+              {!selectedMeditation.error && selectedMeditation.plan.days.every((day) => day.questions.length === 0) && (
+                <p className="text-sm text-[#57534E]">Este devocional no tiene preguntas para meditar.</p>
+              )}
+            </div>
+            <div className="p-4 border-t border-[#E6E0D6] flex justify-end bg-[#FAF8F4]">
+              <button
+                type="button"
+                onClick={() => setSelectedMeditation(null)}
                 className="px-4 py-2 text-sm font-medium border border-[#D8D0C3] bg-white rounded-lg text-[#1C1917] hover:bg-[#F3EFE6] transition-colors"
               >
                 Cerrar
