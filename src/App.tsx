@@ -28,6 +28,7 @@ import {
   checkUserAdminDoc,
   deleteCustomVerseFromFirestore,
   deleteGroupDevotional,
+  deleteGroupMember,
   ensureUserProfileAndMembership,
   fetchGroupDevotionals,
   subscribeGroupDevotionals,
@@ -51,6 +52,7 @@ import {
   savePersistedGroupDevotionals,
   replacePersistedGroupDevotionals,
   toggleMemberActive,
+  subscribeMemberActive,
   saveMemberDisplayName,
   saveAccountDisplayName,
   fetchChurchAreas,
@@ -390,6 +392,15 @@ export default function App() {
   }, [authReady, demoRole, isAdmin, Boolean(leaderArea), memberPaused, showToast, user, memberArea?.assignedDevotionalId, leaderArea?.assignedDevotionalId]);
 
   useEffect(() => {
+    if (!authReady || !user || isAdmin || demoRole) return;
+    return subscribeMemberActive(
+      user.uid,
+      (active) => setMemberPaused(!active),
+      (error) => console.error('Could not watch member access status:', error)
+    );
+  }, [authReady, user, isAdmin, demoRole]);
+
+  useEffect(() => {
     if (!authReady || !user || isAdmin) return;
     const area = memberArea || leaderArea;
     if (!area) return;
@@ -433,10 +444,10 @@ export default function App() {
   const mergedPlans = useMemo(() => {
     const visible = groupDevotionals.filter((gd) => {
       if (isAdmin) return true;
-      if (leaderArea) return Boolean(leaderArea.assignedDevotionalId) && gd.id === leaderArea.assignedDevotionalId;
-      if (memberArea?.leaderUid) return Boolean(memberArea.assignedDevotionalId) && gd.id === memberArea.assignedDevotionalId;
-      if (memberArea?.assignedDevotionalId) return gd.id === memberArea.assignedDevotionalId;
-      return gd.published;
+      if (leaderArea) return gd.published && Boolean(leaderArea.assignedDevotionalId) && gd.id === leaderArea.assignedDevotionalId;
+      if (memberArea?.leaderUid) return gd.published && Boolean(memberArea.assignedDevotionalId) && gd.id === memberArea.assignedDevotionalId;
+      if (memberArea?.assignedDevotionalId) return gd.published && gd.id === memberArea.assignedDevotionalId;
+      return false;
     });
     return visible.map((gd) =>
       mergeGroupDevotionalWithProgress(
@@ -449,14 +460,14 @@ export default function App() {
 
   // The area reading page stays scoped to its current assignment. Leaders get a separate picker.
   const availablePlans = useMemo(
-    () => groupDevotionals.map((gd) =>
-      mergeGroupDevotionalWithProgress(
+    () => groupDevotionals
+      .filter((gd) => isAdmin || gd.published)
+      .map((gd) => mergeGroupDevotionalWithProgress(
         gd,
         memberProgressMap[gd.id],
         memberPrivateReflectionsMap[gd.id]
-      )
-    ),
-    [groupDevotionals, memberProgressMap, memberPrivateReflectionsMap]
+      )),
+    [groupDevotionals, memberProgressMap, memberPrivateReflectionsMap, isAdmin]
   );
 
   const libraryPlans = useMemo(
@@ -596,6 +607,19 @@ export default function App() {
     } catch (error) {
       console.error('Could not assign member to area:', error);
       showToast('No se pudo guardar el área del miembro. Revisa las reglas de Firebase.');
+    }
+  };
+
+  const handleClearAreaDevotional = async (areaId: string) => {
+    if (!isAdmin) return;
+    try {
+      await saveChurchAreaDevotional(areaId, '');
+      setChurchAreas((areas) => areas.map((area) => area.id === areaId ? { ...area, assignedDevotionalId: '' } : area));
+      showToast('Devocional retirado del grupo.');
+    } catch (error) {
+      console.error('Could not clear area devotional:', error);
+      showToast('No se pudo retirar el devocional del grupo. Revisa las reglas de Firebase.');
+      throw error;
     }
   };
 
@@ -748,8 +772,8 @@ export default function App() {
       setActiveTab('reader');
       showToast(
         input.publishImmediately
-          ? 'Devocional creado y publicado para todo el grupo.'
-          : 'Devocional guardado permanentemente como borrador.'
+          ? 'Devocional creado y disponible para los encargados.'
+          : 'Borrador guardado; solo tú puedes verlo.'
       );
     } catch (err) {
       const msg =
@@ -781,10 +805,15 @@ export default function App() {
           )
         );
       }
+      if (!nextPublished) {
+        setChurchAreas((areas) => areas.map((area) =>
+          area.assignedDevotionalId === plan.id ? { ...area, assignedDevotionalId: '' } : area
+        ));
+      }
       showToast(
         nextPublished
-          ? 'Devocional publicado: ya es visible para los miembros del grupo.'
-          : 'Devocional ocultado: pasó a borrador privado.'
+          ? 'Devocional disponible para los encargados; los miembros lo verán al ser asignado.'
+          : 'Pasó a borrador y se retiró de todos los grupos.'
       );
     } catch (err) {
       console.error('Error toggling publish status:', err);
@@ -906,9 +935,10 @@ export default function App() {
       showToast('Solo el administrador puede eliminar devocionales.');
       return;
     }
+    let clearedAreaIds: string[] = [];
     if (user) {
       try {
-        await deleteGroupDevotional(planId);
+        clearedAreaIds = await deleteGroupDevotional(planId);
       } catch (err) {
         console.error('Error deleting group devotional in cloud:', err);
         showToast('No se pudo borrar en Firebase. El devocional sigue disponible para todos; inténtalo de nuevo.');
@@ -916,6 +946,10 @@ export default function App() {
       }
     } else {
       recordPlanIdAsDeleted(planId);
+    }
+    if (clearedAreaIds.length > 0) {
+      const clearedIds = new Set(clearedAreaIds);
+      setChurchAreas((areas) => areas.map((area) => clearedIds.has(area.id) ? { ...area, assignedDevotionalId: '' } : area));
     }
     setGroupDevotionals((prev) => {
       const remaining = prev.filter((p) => p.id !== planId);
@@ -938,6 +972,9 @@ export default function App() {
           : s
       )
     );
+    setGroupMembers((members) => members.map((member) =>
+      member.uid === uid ? { ...member, active: nextActive } : member
+    ));
     if (user) {
       try {
         await toggleMemberActive(uid, nextActive);
@@ -947,6 +984,24 @@ export default function App() {
         showToast('No se pudo actualizar el acceso del miembro.');
         void refreshMembersOverview();
       }
+    }
+  };
+
+  const handleDeleteMember = async (uid: string) => {
+    if (!isAdmin || !user) return;
+    try {
+      const unassignedAreaIds = await deleteGroupMember(uid);
+      setGroupMembers((members) => members.filter((member) => member.uid !== uid));
+      setMemberSummaries((summaries) => summaries.filter((summary) => summary.member.uid !== uid));
+      if (unassignedAreaIds.length > 0) {
+        const ids = new Set(unassignedAreaIds);
+        setChurchAreas((areas) => areas.map((area) => ids.has(area.id) ? { ...area, leaderUid: '' } : area));
+      }
+      showToast('Miembro eliminado de la lista y acceso bloqueado.');
+    } catch (error) {
+      console.error('Error deleting group member:', error);
+      showToast('No se pudo eliminar al miembro. Intenta nuevamente.');
+      throw error;
     }
   };
 
@@ -1265,8 +1320,8 @@ export default function App() {
                 }}
                 onAssignToArea={async (devotionalId) => {
                   const selectedPlan = groupDevotionals.find((plan) => plan.id === devotionalId);
-                  if (!selectedPlan) {
-                    showToast('Ese devocional ya no está disponible. Actualiza la lista.');
+                  if (!selectedPlan || !selectedPlan.published) {
+                    showToast('Ese devocional ya no está disponible para los encargados. Actualiza la lista.');
                     throw new Error('Devotional is no longer available.');
                   }
                   try {
@@ -1309,6 +1364,7 @@ export default function App() {
                 isLoading={isLoadingMembers}
                 onRefresh={refreshMembersOverview}
                 onToggleMemberActive={isAdmin ? handleToggleMemberAccess : undefined}
+                onDeleteMember={isAdmin ? handleDeleteMember : undefined}
                 title={leaderArea ? `Seguimiento de ${leaderArea.name}` : undefined}
                 description={leaderArea ? `Miembros asignados a ${leaderArea.name} y su avance en el devocional de esta semana.` : undefined}
               />
@@ -1335,9 +1391,11 @@ export default function App() {
                 onSaveName={handleSaveAccountName}
                 areas={churchAreas}
                 members={groupMembers}
+                devotionals={groupDevotionals}
                 onCreateArea={handleCreateChurchArea}
                 onAssignAreaLeader={handleAssignAreaLeader}
                 onAssignMemberArea={handleAssignMemberArea}
+                onClearAreaDevotional={handleClearAreaDevotional}
               />
             )}
 

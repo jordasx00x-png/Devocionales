@@ -31,10 +31,12 @@ service cloud.firestore {
     }
 
     function isActiveMember() {
-      return isVerifiedUser() && (
-        !exists(/databases/$(database)/documents/members/$(request.auth.uid))
-        || get(/databases/$(database)/documents/members/$(request.auth.uid)).data.active == true
-      );
+      return isVerifiedUser()
+        && !exists(/databases/$(database)/documents/removedMembers/$(request.auth.uid))
+        && (
+          !exists(/databases/$(database)/documents/members/$(request.auth.uid))
+          || get(/databases/$(database)/documents/members/$(request.auth.uid)).data.active == true
+        );
     }
 
     function isAreaLeader(areaId) {
@@ -349,7 +351,12 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'leaderUid', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'leaderUid', 'assignedDevotionalId', 'updatedAt'])
+        && (!('assignedDevotionalId' in incoming()) || incoming().assignedDevotionalId == '' || (
+          isValidId(incoming().assignedDevotionalId)
+          && exists(/databases/$(database)/documents/groupDevotionals/$(incoming().assignedDevotionalId))
+          && get(/databases/$(database)/documents/groupDevotionals/$(incoming().assignedDevotionalId)).data.published == true
+        ))
         || isAreaLeader(areaId)
         && isValidId(areaId)
         && isValidChurchArea(incoming(), areaId)
@@ -362,6 +369,7 @@ service cloud.firestore {
         && (incoming().assignedDevotionalId == '' || (
           isValidId(incoming().assignedDevotionalId)
           && exists(/databases/$(database)/documents/groupDevotionals/$(incoming().assignedDevotionalId))
+          && get(/databases/$(database)/documents/groupDevotionals/$(incoming().assignedDevotionalId)).data.published == true
         ))
         && incoming().diff(existing()).affectedKeys().hasOnly(['assignedDevotionalId', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(areaId);
@@ -375,12 +383,26 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    match /removedMembers/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(uid)
+        && incoming().keys().hasAll(['uid', 'removedAt'])
+        && incoming().keys().hasOnly(['uid', 'removedAt'])
+        && incoming().uid == uid
+        && incoming().removedAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
     match /members/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin() || (resource.data.areaId is string && isAreaLeader(resource.data.areaId));
       allow create: if isVerifiedUser()
         && isValidId(uid)
         && isOwner(uid)
+        && !exists(/databases/$(database)/documents/removedMembers/$(uid))
         && isValidMemberRecord(incoming(), uid)
         && incoming().active == true
         && incoming().role == 'member'
@@ -401,8 +423,8 @@ service cloud.firestore {
     }
 
     match /groupDevotionals/{planId} {
-      allow get: if isValidId(planId) && (isAdmin() || (isActiveMember() && (existing().published == true || isAssignedAreaDevotional(planId))));
-      allow list: if isAdmin() || isLeaderOfOwnArea() || (isActiveMember() && resource.data.published == true);
+      allow get: if isValidId(planId) && (isAdmin() || (isActiveMember() && resource.data.published == true));
+      allow list: if isAdmin() || (isActiveMember() && resource.data.published == true);
       allow create: if isAdmin()
         && isValidId(planId)
         && isValidGroupDevotional(incoming(), planId)

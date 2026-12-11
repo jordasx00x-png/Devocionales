@@ -260,7 +260,7 @@ export async function saveAccountDisplayName(uid: string, displayName: string, i
 export async function fetchChurchAreas(): Promise<ChurchArea[]> {
   const path = 'churchAreas';
   try {
-    const snap = await getDocs(query(collection(db, path), limit(100)));
+    const snap = await getDocs(collection(db, path));
     return snap.docs.map((areaDoc) => {
       const data = areaDoc.data();
       const createdMs = toMillis(data.createdAt);
@@ -417,10 +417,19 @@ export async function saveMemberDisplayName(uid: string, displayName: string): P
 export async function ensureUserProfileAndMembership(
   user: User,
   isAdmin: boolean
-): Promise<{ active: boolean; needsName: boolean; displayName: string; areaId: string }> {
+ ): Promise<{ active: boolean; needsName: boolean; displayName: string; areaId: string }> {
   const userPath = `users/${user.uid}`;
   const displayName = clampText(user.displayName || user.email?.split('@')[0], 80, 'Miembro');
   const email = clampText(user.email, 120, 'miembro@senda.app');
+
+  if (!isAdmin) {
+    try {
+      const removed = await getDoc(doc(db, 'removedMembers', user.uid));
+      if (removed.exists()) return { active: false, needsName: false, displayName, areaId: '' };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, `removedMembers/${user.uid}`);
+    }
+  }
 
   let currentDisplayName = displayName;
   try {
@@ -509,12 +518,12 @@ function hydrateGroupDevotional(id: string, data: Record<string, unknown>): Grou
 
 export async function fetchGroupDevotionals(
   isAdmin: boolean,
-  isAreaLeader = false,
-  assignedPlanId = ''
+  _isAreaLeader = false,
+  _assignedPlanId = ''
 ): Promise<GroupDevotional[]> {
   const path = 'groupDevotionals';
   try {
-    const q = isAdmin || isAreaLeader
+    const q = isAdmin
       ? query(collection(db, path), limit(50))
       : query(collection(db, path), where('published', '==', true), limit(50));
     const snap = await getDocsFromServer(q);
@@ -527,13 +536,6 @@ export async function fetchGroupDevotionals(
       });
     rows.sort((a, b) => b.updatedMs - a.updatedMs);
     const firestorePlans = rows.map((r) => r.item);
-    if (assignedPlanId && !firestorePlans.some((plan) => plan.id === assignedPlanId)) {
-      const assignedSnap = await getDocFromServer(doc(db, path, sanitizeId(assignedPlanId, 'plan')));
-      if (assignedSnap.exists()) {
-        firestorePlans.push(hydrateGroupDevotional(assignedSnap.id, assignedSnap.data() as Record<string, unknown>));
-      }
-    }
-
     replacePersistedGroupDevotionals(firestorePlans);
     return firestorePlans;
   } catch (error) {
@@ -544,77 +546,31 @@ export async function fetchGroupDevotionals(
 
 export function subscribeGroupDevotionals(
   isAdmin: boolean,
-  isAreaLeader: boolean,
-  assignedPlanId: string,
+  _isAreaLeader: boolean,
+  _assignedPlanId: string,
   onUpdate: (items: GroupDevotional[]) => void,
   onError: (error: Error) => void
 ): () => void {
   const path = 'groupDevotionals';
-  const q = isAdmin || isAreaLeader
+  const q = isAdmin
     ? query(collection(db, path), limit(50))
     : query(collection(db, path), where('published', '==', true), limit(50));
 
-  let collectionItems: GroupDevotional[] = [];
-  let assignedItem: GroupDevotional | null = null;
-  let collectionReady = false;
-  let assignedReady = isAdmin || isAreaLeader || !assignedPlanId;
-
-  const publishCurrentList = () => {
-    if (!collectionReady || !assignedReady) return;
-    const planMap = new Map<string, GroupDevotional>();
-    for (const plan of collectionItems) planMap.set(plan.id, plan);
-    if (assignedItem) planMap.set(assignedItem.id, assignedItem);
-    const items = Array.from(planMap.values()).sort((a, b) => {
-      const aTime = Date.parse(a.updatedAtIso || a.createdAtIso || '') || 0;
-      const bTime = Date.parse(b.updatedAtIso || b.createdAtIso || '') || 0;
-      return bTime - aTime;
-    });
-    replacePersistedGroupDevotionals(items);
-    onUpdate(items);
-  };
-
-  const unsubscribeCollection = onSnapshot(
+  return onSnapshot(
     q,
     (snap) => {
       if (snap.metadata.fromCache) return;
-      collectionItems = snap.docs.map((d) =>
-        hydrateGroupDevotional(d.id, d.data() as Record<string, unknown>)
-      );
-      collectionReady = true;
-      publishCurrentList();
+      const items = snap.docs
+        .map((d) => hydrateGroupDevotional(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => Date.parse(b.updatedAtIso || b.createdAtIso || '') - Date.parse(a.updatedAtIso || a.createdAtIso || ''));
+      replacePersistedGroupDevotionals(items);
+      onUpdate(items);
     },
     (error) => {
       console.error('Live Firestore group devotional subscription failed:', error);
       onError(error);
     }
   );
-
-  let unsubscribeAssigned = () => {};
-  if (!isAdmin && !isAreaLeader && assignedPlanId) {
-    const safePlanId = sanitizeId(assignedPlanId, 'plan');
-    unsubscribeAssigned = onSnapshot(
-      doc(db, path, safePlanId),
-      (snap) => {
-        if (snap.metadata.fromCache) return;
-        assignedItem = snap.exists()
-          ? hydrateGroupDevotional(snap.id, snap.data() as Record<string, unknown>)
-          : null;
-        assignedReady = true;
-        publishCurrentList();
-      },
-      (error) => {
-        console.error('Live Firestore assigned devotional subscription failed:', error);
-        assignedReady = true;
-        publishCurrentList();
-        onError(error);
-      }
-    );
-  }
-
-  return () => {
-    unsubscribeCollection();
-    unsubscribeAssigned();
-  };
 }
 
 export async function saveGroupDevotional(
@@ -643,7 +599,7 @@ export async function saveGroupDevotional(
         updatedAt: serverTimestamp(),
       });
     } else {
-      await updateDoc(docRef, {
+      const updates = {
         title: payload.title,
         subtitle: payload.subtitle,
         theme: payload.theme,
@@ -655,7 +611,22 @@ export async function saveGroupDevotional(
         days: payload.days,
         authorName: payload.authorName,
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (!published) {
+        const assignedAreas = (await fetchChurchAreas()).filter((area) => area.assignedDevotionalId === payload.id);
+        if (assignedAreas.length >= 500) throw new Error('No se puede retirar el devocional de más de 499 grupos en una sola operación.');
+        const batch = writeBatch(db);
+        batch.update(docRef, updates);
+        for (const area of assignedAreas) {
+          batch.update(doc(db, 'churchAreas', area.id), {
+            assignedDevotionalId: '',
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      } else {
+        await updateDoc(docRef, updates);
+      }
     }
     return {
       ...payload,
@@ -667,12 +638,23 @@ export async function saveGroupDevotional(
   }
 }
 
-export async function deleteGroupDevotional(planId: string): Promise<void> {
+export async function deleteGroupDevotional(planId: string): Promise<string[]> {
   const safeId = sanitizeId(planId, 'plan');
   const path = `groupDevotionals/${safeId}`;
   try {
-    await deleteDoc(doc(db, 'groupDevotionals', safeId));
+    const assignedAreas = (await fetchChurchAreas()).filter((area) => area.assignedDevotionalId === safeId);
+    if (assignedAreas.length >= 500) throw new Error('No se puede quitar el devocional de más de 499 grupos en una sola operación.');
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'groupDevotionals', safeId));
+    for (const area of assignedAreas) {
+      batch.update(doc(db, 'churchAreas', area.id), {
+        assignedDevotionalId: '',
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
     recordPlanIdAsDeleted(safeId);
+    return assignedAreas.map((area) => area.id);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -873,6 +855,44 @@ export async function fetchGroupMembers(areaId = ''): Promise<GroupMemberRecord[
     return rows.map((r) => r.member);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export function subscribeMemberActive(
+  memberUid: string,
+  onUpdate: (active: boolean) => void,
+  onError: (error: Error) => void
+): () => void {
+  const safeUid = sanitizeId(memberUid, 'member');
+  return onSnapshot(
+    doc(db, 'members', safeUid),
+    (snap) => onUpdate(snap.exists() && snap.data().active === true),
+    onError
+  );
+}
+
+export async function deleteGroupMember(memberUid: string): Promise<string[]> {
+  const safeUid = sanitizeId(memberUid, 'member');
+  const path = `members/${safeUid}`;
+  try {
+    const leaderAreas = (await fetchChurchAreas()).filter((area) => area.leaderUid === safeUid);
+    if (leaderAreas.length > 497) throw new Error('Este miembro está asignado a demasiadas áreas para eliminarlo en una sola operación.');
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'removedMembers', safeUid), {
+      uid: safeUid,
+      removedAt: serverTimestamp(),
+    });
+    batch.delete(doc(db, 'members', safeUid));
+    for (const area of leaderAreas) {
+      batch.update(doc(db, 'churchAreas', area.id), {
+        leaderUid: '',
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+    return leaderAreas.map((area) => area.id);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 

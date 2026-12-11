@@ -45,7 +45,7 @@ export function PlanCreator({
   const [estimatedMinutes, setEstimatedMinutes] = useState(15);
   const [bibleVersion, setBibleVersion] = useState('Reina-Valera 1960');
   const [extraNotes, setExtraNotes] = useState('');
-  const [publishImmediately, setPublishImmediately] = useState(true);
+  const [publishImmediately, setPublishImmediately] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [imageError, setImageError] = useState(false);
 
@@ -235,7 +235,7 @@ export function PlanCreator({
                 onChange={(e) => setPublishImmediately(e.target.checked)}
                 className="w-4 h-4 accent-[#234232] rounded"
               />
-              <span>Publicar inmediatamente para que los miembros del grupo puedan verlo</span>
+              <span>Publicar a los encargados al crear (los miembros lo verán cuando su encargado lo asigne)</span>
             </label>
 
             {(validationError || errorMessage) && (

@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Check, CheckCircle2, Eye, RefreshCw, ShieldCheck, UserCheck, UserX, X, XCircle } from 'lucide-react';
-import type { GroupDevotional, MemberComplianceSummary } from '../types/devotional';
+import { Check, CheckCircle2, Eye, RefreshCw, ShieldCheck, Trash2, UserCheck, UserX, X, XCircle } from 'lucide-react';
+import type { GroupDevotional, GroupMemberRecord, MemberComplianceSummary } from '../types/devotional';
 import { summarizeMemberPlanQuiz } from '../utils/planLogic';
 
 interface GroupMembersViewProps {
@@ -9,6 +9,7 @@ interface GroupMembersViewProps {
   isLoading: boolean;
   onRefresh: () => Promise<void>;
   onToggleMemberActive?: (uid: string, nextActive: boolean) => Promise<void>;
+  onDeleteMember?: (uid: string) => Promise<void>;
   title?: string;
   description?: string;
 }
@@ -19,10 +20,13 @@ export function GroupMembersView({
   isLoading,
   onRefresh,
   onToggleMemberActive,
+  onDeleteMember,
   title = 'Miembros del grupo',
   description = 'Revisa el avance de los miembros.',
 }: GroupMembersViewProps) {
   const publishedPlans = devotionals.filter((d) => d.published);
+  const [memberToDelete, setMemberToDelete] = useState<GroupMemberRecord | null>(null);
+  const [deletingMemberUid, setDeletingMemberUid] = useState<string | null>(null);
   const [selectedAudit, setSelectedAudit] = useState<{
     memberName: string;
     planTitle: string;
@@ -192,10 +196,84 @@ export function GroupMembersView({
                       </>
                     )}
                   </button>
+                  {onDeleteMember && (
+                    <button
+                      type="button"
+                      onClick={() => setMemberToDelete(member)}
+                      className="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] text-xs sm:text-sm font-medium rounded-lg border border-[#ECCBC2] bg-white text-[#8C2D19] hover:bg-[#FDF3F0] transition-colors whitespace-nowrap"
+                    >
+                      <Trash2 className="w-4 h-4" aria-hidden="true" />
+                      <span>Eliminar miembro</span>
+                    </button>
+                  )}
                 </div>}
               </div>
             );
           })}
+        </div>
+      )}
+
+      {memberToDelete && onDeleteMember && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-member-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs"
+          onClick={() => deletingMemberUid !== memberToDelete.uid && setMemberToDelete(null)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-[#E6E0D6] space-y-5"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-2">
+                <h3 id="delete-member-title" className="font-editorial text-xl font-medium text-[#1C1917]">
+                  ¿Eliminar a {memberToDelete.displayName}?
+                </h3>
+                <p className="text-sm text-[#57534E]">
+                  Se quitará de la lista y se bloqueará su acceso. Si es encargado, también se retirará de su área. Su progreso e historial se conservarán.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={deletingMemberUid === memberToDelete.uid}
+                onClick={() => setMemberToDelete(null)}
+                aria-label="Cerrar ventana"
+                className="p-1.5 text-[#8C847A] hover:text-[#1C1917] rounded-lg hover:bg-[#F5F2EC] transition-colors disabled:opacity-50"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="flex justify-end gap-3 pt-1">
+              <button
+                type="button"
+                disabled={deletingMemberUid === memberToDelete.uid}
+                onClick={() => setMemberToDelete(null)}
+                className="px-4 py-2.5 min-h-[44px] text-sm font-medium border border-[#D8D0C3] rounded-lg text-[#57534E] hover:bg-[#F5F2EC] disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deletingMemberUid === memberToDelete.uid}
+                onClick={async () => {
+                  setDeletingMemberUid(memberToDelete.uid);
+                  try {
+                    await onDeleteMember(memberToDelete.uid);
+                    setMemberToDelete(null);
+                  } catch {
+                    // The parent displays the save error.
+                  } finally {
+                    setDeletingMemberUid(null);
+                  }
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] text-sm font-medium bg-[#8C2D19] text-white rounded-lg hover:bg-[#702414] disabled:opacity-60"
+              >
+                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                {deletingMemberUid === memberToDelete.uid ? 'Eliminando…' : 'Eliminar miembro'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
