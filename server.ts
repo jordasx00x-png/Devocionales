@@ -682,7 +682,7 @@ Devuelve ÚNICAMENTE un objeto JSON válido (sin texto adicional ni bloques mark
       `Enfoque: ${focusDesc}.`,
       `Versión bíblica: ${built.safeVersion}.`,
       built.safeNotes ? `Matiz o contexto del grupo/lector: ${built.safeNotes}` : '',
-      `Elige 6 pasajes distintos con una progresión teológica y narrativa clara (del diagnóstico o contexto inicial hasta la esperanza y práctica final). Para cada día entrega dayNumber (1..6), dayLabel ("Día 1".."Día 7"), un título evocador (no genérico), passageRef, keyVerseRef y el texto fiel de keyVerseText.`,
+      `Elige 6 pasajes distintos con una progresión teológica y narrativa clara (del diagnóstico o contexto inicial hasta la esperanza y práctica final). Para cada día entrega dayNumber (1..6), dayLabel ("Día 1".."Día 6"), un título evocador (no genérico), passageRef, keyVerseRef y el texto fiel de keyVerseText.`,
     ]
       .filter(Boolean)
       .join('\n');
@@ -1001,8 +1001,8 @@ Devuelve ÚNICAMENTE un objeto JSON válido (sin texto adicional ni bloques mark
           dayLabel: typeof d.dayLabel === 'string' && d.dayLabel.trim() ? d.dayLabel : `Día ${idx + 1}`,
         }));
 
-        const firstHalf = outlineDays.slice(0, 4);
-        const secondHalf = outlineDays.slice(4, 7);
+        const firstHalf = outlineDays.slice(0, 3);
+        const secondHalf = outlineDays.slice(3, 6);
 
         const batchPromises: Array<Promise<{ days?: Array<Record<string, unknown>> }>> = [
           runAiJsonWithRetry<{ days?: Array<Record<string, unknown>> }>(

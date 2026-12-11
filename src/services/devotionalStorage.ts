@@ -731,15 +731,32 @@ function hydrateMemberPrivateReflections(
   };
 }
 
+async function fetchAllOwnedProgressDocuments(
+  path: string,
+  userId: string
+): Promise<Array<QueryDocumentSnapshot<DocumentData>>> {
+  const docs: Array<QueryDocumentSnapshot<DocumentData>> = [];
+  let cursor: QueryDocumentSnapshot<DocumentData> | undefined;
+  do {
+    const ref = collection(db, path);
+    const page = cursor
+      ? query(ref, where('ownerId', '==', userId), startAfter(cursor), limit(100))
+      : query(ref, where('ownerId', '==', userId), limit(100));
+    const snap = await getDocs(page);
+    docs.push(...snap.docs);
+    cursor = snap.docs.length === 100 ? snap.docs[snap.docs.length - 1] : undefined;
+  } while (cursor);
+  return docs;
+}
+
 export async function fetchMemberPrivateReflectionsMap(
   userId: string
 ): Promise<Record<string, MemberPrivateReflections>> {
   const path = `users/${userId}/privateReflections`;
   try {
-    const q = query(collection(db, path), where('ownerId', '==', userId), limit(100));
-    const snap = await getDocs(q);
+    const docs = await fetchAllOwnedProgressDocuments(path, userId);
     const map: Record<string, MemberPrivateReflections> = {};
-    for (const d of snap.docs) {
+    for (const d of docs) {
       const refItem = hydrateMemberPrivateReflections(d.id, userId, d.data() as Record<string, unknown>);
       map[refItem.planId] = refItem;
     }
@@ -786,10 +803,9 @@ export async function fetchMemberProgressMap(
 ): Promise<Record<string, MemberPlanProgress>> {
   const path = `users/${userId}/progress`;
   try {
-    const q = query(collection(db, path), where('ownerId', '==', userId), limit(100));
-    const snap = await getDocs(q);
+    const docs = await fetchAllOwnedProgressDocuments(path, userId);
     const map: Record<string, MemberPlanProgress> = {};
-    for (const d of snap.docs) {
+    for (const d of docs) {
       const progress = hydrateMemberProgress(d.id, userId, d.data() as Record<string, unknown>);
       map[progress.planId] = progress;
     }

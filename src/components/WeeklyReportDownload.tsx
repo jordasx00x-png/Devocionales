@@ -68,9 +68,10 @@ function buildEntries(
         (day.quizAnsweredAt || []).some((answerAt) => isWithinWeek(answerAt, start, end))
       );
     });
-    const relevantPlans = Array.from(new Map(
-      [...plansWithActivity, ...(activePlan ? [activePlan] : [])].map((plan) => [plan.id, plan])
-    ).values());
+    const relevantPlanMap = new Map<string, GroupDevotional>(
+      [...plansWithActivity, ...(activePlan ? [activePlan] : [])].map((plan) => [plan.id, plan] as const)
+    );
+    const relevantPlans = Array.from(relevantPlanMap.values());
 
     if (relevantPlans.length === 0) {
       return [{
