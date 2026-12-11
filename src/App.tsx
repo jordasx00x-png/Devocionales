@@ -258,6 +258,10 @@ export default function App() {
           try {
             currentLeaderArea = await fetchChurchAreaForLeader(nextUser.uid);
             setLeaderArea(currentLeaderArea);
+            // Repair legacy leader memberships so Firestore area-scoped reads work.
+            if (currentLeaderArea && membership.areaId !== currentLeaderArea.id) {
+              await saveMemberArea(nextUser.uid, currentLeaderArea.id);
+            }
           } catch (areaError) {
             console.error('Could not load assigned church area:', areaError);
             setLeaderArea(null);
