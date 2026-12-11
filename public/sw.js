@@ -42,7 +42,7 @@ self.addEventListener('fetch', (event) => {
           }
           return response;
         })
-        .catch(async () => (await caches.match(request)) || (await caches.match(APP_BASE))
+        .catch(async () => (await caches.match(request)) || (await caches.match(APP_BASE)))
     );
     return;
   }
