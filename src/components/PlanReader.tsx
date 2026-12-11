@@ -165,7 +165,7 @@ export function PlanReader({
               ) : (
                 <Eye className="w-3.5 h-3.5" aria-hidden="true" />
               )}
-              <span>{plan.published ? 'Ocultar del grupo' : 'Publicar al grupo'}</span>
+              <span>{plan.published ? 'Pasar a borrador' : 'Publicar a los encargados'}</span>
             </button>
           )}
         </div>

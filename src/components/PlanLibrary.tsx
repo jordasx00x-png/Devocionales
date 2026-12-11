@@ -59,7 +59,7 @@ export function PlanLibrary({
           </h1>
           <p className="text-sm text-[#57534E]">
             {isAdmin
-              ? 'Administra los devocionales semanales de tu iglesia, edita cada día y decide cuáles están visibles para tu grupo.'
+              ? 'Administra los devocionales semanales de tu iglesia. Publícalos para que los encargados puedan elegirlos para su equipo.'
               : isAreaSelectionPage
                 ? 'Revisa los devocionales creados por el administrador y elige uno para que tu equipo lo realice esta semana. La asignación también será tu lectura.'
                 : isAreaLeader
@@ -140,12 +140,12 @@ export function PlanLibrary({
           <p className="text-sm text-[#57534E] max-w-md mx-auto">
             {plans.length === 0
               ? isAdmin
-                ? 'Genera tu primer devocional semanal de 7 días y publícalo para que tu grupo pueda leerlo y cumplirlo.'
+                ? 'Genera tu primer devocional semanal de 7 días y publícalo para que los encargados puedan elegirlo. Los miembros lo verán después de que su encargado lo asigne.'
                 : isAreaSelectionPage
-                  ? 'Cuando estén listos aparecerán aquí, incluidos los borradores, para que puedas escoger uno para tu área.'
+                  ? 'Aquí aparecerán los devocionales que el administrador haya publicado para los encargados. Los borradores privados no se muestran.'
                   : isAreaLeader
-                    ? 'Abre “Elegir devocional” para revisar los borradores del administrador y asignar uno a tu equipo.'
-                    : 'Cuando el administrador publique el devocional de la semana, aparecerá aquí para ti.'
+                    ? 'Abre “Elegir devocional” para revisar los planes disponibles y asignar uno a tu equipo.'
+                    : 'Cuando el encargado seleccione un devocional para tu área, aparecerá aquí para ti.'
               : 'Prueba limpiando el filtro de búsqueda.'}
           </p>
           {isAdmin && onCreateNew && (
@@ -187,7 +187,7 @@ export function PlanLibrary({
                           plan.published ? 'text-[#234232]' : 'text-[#8C6D1F]'
                         }`}
                       >
-                        {plan.published ? 'Publicado' : 'Borrador'}
+                        {plan.published ? 'Disponible para encargados' : 'Borrador privado'}
                       </span>
                     ) : isAreaSelectionPage ? (
                       <span
@@ -286,7 +286,7 @@ export function PlanLibrary({
                               ) : (
                                 <>
                                   <Eye className="w-3.5 h-3.5 text-[#234232]" aria-hidden="true" />
-                                  <span>Publicar al grupo</span>
+                                  <span>Publicar a los encargados</span>
                                 </>
                               )}
                             </button>

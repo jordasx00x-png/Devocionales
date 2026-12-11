@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { BriefcaseBusiness, Plus, Save, UsersRound } from 'lucide-react';
-import type { ChurchArea, GroupMemberRecord } from '../types/devotional';
+import { BriefcaseBusiness, BookOpen, Plus, Save, UsersRound, X } from 'lucide-react';
+import type { ChurchArea, GroupDevotional, GroupMemberRecord } from '../types/devotional';
 
 interface SettingsViewProps {
   isAdmin: boolean;
@@ -9,9 +9,11 @@ interface SettingsViewProps {
   onSaveName: (name: string) => Promise<void>;
   areas: ChurchArea[];
   members: GroupMemberRecord[];
+  devotionals: GroupDevotional[];
   onCreateArea: (name: string) => Promise<void>;
   onAssignAreaLeader: (areaId: string, leaderUid: string) => Promise<void>;
   onAssignMemberArea: (memberUid: string, areaId: string) => Promise<void>;
+  onClearAreaDevotional: (areaId: string) => Promise<void>;
 }
 
 export function SettingsView({
@@ -21,9 +23,11 @@ export function SettingsView({
   onSaveName,
   areas,
   members,
+  devotionals,
   onCreateArea,
   onAssignAreaLeader,
   onAssignMemberArea,
+  onClearAreaDevotional,
 }: SettingsViewProps) {
   const [name, setName] = useState(currentName);
   const [areaName, setAreaName] = useState('');
@@ -126,6 +130,7 @@ export function SettingsView({
             <div className="space-y-3">
               {areas.map((area) => {
                 const leader = members.find((member) => member.uid === area.leaderUid);
+                const assignedDevotional = devotionals.find((plan) => plan.id === area.assignedDevotionalId);
                 return (
                   <div key={area.id} className="grid grid-cols-1 sm:grid-cols-[1fr_minmax(240px,0.8fr)] gap-3 items-center rounded-lg border border-[#EAE5DC] bg-[#FAF8F4] p-4">
                     <div className="flex items-center gap-3 min-w-0">
@@ -133,6 +138,19 @@ export function SettingsView({
                       <div className="min-w-0">
                         <p className="font-medium text-sm text-[#1C1917] truncate">{area.name}</p>
                         <p className="text-xs text-[#6B655E]">{leader ? `Encargado: ${leader.displayName}` : 'Sin encargado asignado'}</p>
+                        <p className="text-xs text-[#57534E] mt-1">
+                          Devocional: {area.assignedDevotionalId ? assignedDevotional?.title || 'Asignado' : 'Sin devocional asignado'}
+                        </p>
+                        {area.assignedDevotionalId && (
+                          <button
+                            type="button"
+                            onClick={() => void onClearAreaDevotional(area.id).catch(() => {})}
+                            className="inline-flex items-center gap-1.5 mt-2 px-2.5 py-1.5 min-h-[34px] text-xs font-medium border border-[#D8D0C3] rounded-lg text-[#8C2D19] hover:bg-[#FDF3F0] transition-colors"
+                          >
+                            <X className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Quitar devocional del grupo</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                     <label className="space-y-1">
