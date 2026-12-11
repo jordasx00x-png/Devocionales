@@ -11,6 +11,7 @@ interface PlanLibraryProps {
   isAreaSelectionPage?: boolean;
   assignedPlanId?: string;
   onAssignToArea?: (planId: string) => Promise<void>;
+  onRemoveFromArea?: () => Promise<void>;
   onSelectPlan: (planId: string) => void;
   onTogglePublished?: (plan: DevotionalPlan) => Promise<void>;
   onDeletePlan?: (planId: string) => void;
@@ -25,6 +26,7 @@ export function PlanLibrary({
   isAreaSelectionPage = false,
   assignedPlanId = '',
   onAssignToArea,
+  onRemoveFromArea,
   onSelectPlan,
   onTogglePublished,
   onDeletePlan,
@@ -34,6 +36,7 @@ export function PlanLibrary({
   const [focusFilter, setFocusFilter] = useState<'all' | PlanFocus>('all');
   const [planToDelete, setPlanToDelete] = useState<DevotionalPlan | null>(null);
   const [assigningPlanId, setAssigningPlanId] = useState<string | null>(null);
+  const [isRemovingAssignment, setIsRemovingAssignment] = useState(false);
 
   const filtered = plans.filter((p) => {
     const matchesFocus = focusFilter === 'all' || p.focus === focusFilter;
@@ -140,7 +143,7 @@ export function PlanLibrary({
           <p className="text-sm text-[#57534E] max-w-md mx-auto">
             {plans.length === 0
               ? isAdmin
-                ? 'Genera tu primer devocional semanal de 7 días y publícalo para que los encargados puedan elegirlo. Los miembros lo verán después de que su encargado lo asigne.'
+                ? 'Genera tu primer devocional semanal de 6 días y publícalo para que los encargados puedan elegirlo. Los miembros lo verán después de que su encargado lo asigne.'
                 : isAreaSelectionPage
                   ? 'Aquí aparecerán los devocionales que el administrador haya publicado para los encargados. Los borradores privados no se muestran.'
                   : isAreaLeader
@@ -267,6 +270,26 @@ export function PlanLibrary({
                               <span>Elegir para mi equipo</span>
                             </>
                           )}
+                        </button>
+                      )}
+                      {isAreaSelectionPage && isAreaLeader && onRemoveFromArea && plan.id === assignedPlanId && (
+                        <button
+                          type="button"
+                          disabled={isRemovingAssignment || assigningPlanId !== null}
+                          onClick={async () => {
+                            setIsRemovingAssignment(true);
+                            try {
+                              await onRemoveFromArea();
+                            } catch {
+                              // The parent displays the save error.
+                            } finally {
+                              setIsRemovingAssignment(false);
+                            }
+                          }}
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[38px] text-xs font-medium border border-[#D8D0C3] rounded-lg text-[#57534E] hover:bg-[#F3EFE6] disabled:opacity-60 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{isRemovingAssignment ? 'Quitando…' : 'Quitar del equipo'}</span>
                         </button>
                       )}
 

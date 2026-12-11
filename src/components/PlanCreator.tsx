@@ -52,7 +52,7 @@ export function PlanCreator({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (theme.trim().length < 2) {
-      setValidationError('Escribe un tema, libro bíblico o inquietud para generar el devocional de 7 días.');
+      setValidationError('Escribe un tema, libro bíblico o inquietud para generar el devocional de 6 días.');
       return;
     }
     setValidationError(null);
@@ -79,7 +79,7 @@ export function PlanCreator({
               Crea el devocional semanal para tu grupo
             </h1>
             <p className="text-sm sm:text-base text-[#57534E] leading-relaxed max-w-xl">
-              Genera un recorrido profundo de siete días con contexto bíblico y cuestionario de comprensión. Solo tú creas y publicas; cada miembro verá el devocional y llevará su propio cumplimiento.
+              Genera un recorrido profundo de seis días con contexto bíblico y cuestionario de comprensión. Solo tú creas y publicas; cada miembro verá el devocional y llevará su propio cumplimiento.
             </p>
           </div>
 
@@ -256,11 +256,11 @@ export function PlanCreator({
                 {isGenerating ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                    <span>{generationStage || 'Redactando devocional de 7 días...'}</span>
+                    <span>{generationStage || 'Redactando devocional de 6 días...'}</span>
                   </>
                 ) : (
                   <>
-                    <span>Generar devocional de 7 días</span>
+                    <span>Generar devocional de 6 días</span>
                     <ArrowRight className="w-4 h-4" aria-hidden="true" />
                   </>
                 )}
