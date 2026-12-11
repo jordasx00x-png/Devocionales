@@ -4,7 +4,9 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
+  getDocsFromServer,
   limit,
   query,
   onSnapshot,
@@ -503,7 +505,7 @@ export async function fetchGroupDevotionals(
     const q = isAdmin || isAreaLeader
       ? query(collection(db, path), limit(50))
       : query(collection(db, path), where('published', '==', true), limit(50));
-    const snap = await getDocs(q);
+    const snap = await (isAreaLeader ? getDocsFromServer(q) : getDocs(q));
     const rows = snap.docs
       .filter((d) => !isAdmin || !deletedIds.has(d.id))
       .map((d) => {
@@ -516,7 +518,7 @@ export async function fetchGroupDevotionals(
     rows.sort((a, b) => b.updatedMs - a.updatedMs);
     const firestorePlans = rows.map((r) => r.item);
     if (assignedPlanId && !firestorePlans.some((plan) => plan.id === assignedPlanId)) {
-      const assignedSnap = await getDoc(doc(db, path, sanitizeId(assignedPlanId, 'plan')));
+      const assignedSnap = await (isAreaLeader ? getDocFromServer(doc(db, path, sanitizeId(assignedPlanId, 'plan'))) : getDoc(doc(db, path, sanitizeId(assignedPlanId, 'plan'))));
       if (assignedSnap.exists()) {
         firestorePlans.push(hydrateGroupDevotional(assignedSnap.id, assignedSnap.data() as Record<string, unknown>));
       }
@@ -584,7 +586,7 @@ export function subscribeGroupDevotionals(
     q,
     (snap) => {
       // An empty offline cache must not replace the last known local list.
-      if (snap.metadata.fromCache && snap.empty) return;
+      if ((isAreaLeader && snap.metadata.fromCache) || (snap.metadata.fromCache && snap.empty)) return;
       const deletedIds = getDeletedPlanIds();
       const rows = snap.docs
         .filter((d) => !deletedIds.has(d.id))
