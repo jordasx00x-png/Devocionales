@@ -2,6 +2,7 @@ import type { User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
+  type DocumentData,
   doc,
   getDoc,
   getDocFromServer,
@@ -10,8 +11,10 @@ import {
   limit,
   query,
   onSnapshot,
+  type QueryDocumentSnapshot,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
   writeBatch,
@@ -496,7 +499,7 @@ function hydrateGroupDevotional(id: string, data: Record<string, unknown>): Grou
   const estimatedMinutes = Number.isFinite(rawMinutes)
     ? Math.min(60, Math.max(5, Math.round(rawMinutes)))
     : 10;
-  const rawDays = Array.isArray(data.days) ? data.days.slice(0, 7) : [];
+  const rawDays = Array.isArray(data.days) ? data.days.slice(0, 6) : [];
 
   return {
     id: sanitizeId(id, 'plan'),
@@ -524,8 +527,8 @@ export async function fetchGroupDevotionals(
   const path = 'groupDevotionals';
   try {
     const q = isAdmin
-      ? query(collection(db, path), limit(50))
-      : query(collection(db, path), where('published', '==', true), limit(50));
+      ? query(collection(db, path), limit(200))
+      : query(collection(db, path), where('published', '==', true), limit(200));
     const snap = await getDocsFromServer(q);
     const rows = snap.docs.map((d) => {
         const data = d.data() as Record<string, unknown>;
@@ -553,8 +556,8 @@ export function subscribeGroupDevotionals(
 ): () => void {
   const path = 'groupDevotionals';
   const q = isAdmin
-    ? query(collection(db, path), limit(50))
-    : query(collection(db, path), where('published', '==', true), limit(50));
+    ? query(collection(db, path), limit(200))
+    : query(collection(db, path), where('published', '==', true), limit(200));
 
   return onSnapshot(
     q,
@@ -667,7 +670,7 @@ function hydrateMemberProgress(
 ): MemberPlanProgress {
   const createdMs = toMillis(data.createdAt);
   const updatedMs = toMillis(data.updatedAt);
-  const rawDays = Array.isArray(data.days) ? data.days.slice(0, 7) : [];
+  const rawDays = Array.isArray(data.days) ? data.days.slice(0, 6) : [];
   const days = rawDays.map((item, idx) => {
     const rec = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
     const tone: HighlightTone =
@@ -675,20 +678,23 @@ function hydrateMemberProgress(
         ? rec.highlightTone
         : 'amber';
     return {
-      dayNumber: Math.min(7, Math.max(1, Number(rec.dayNumber) || idx + 1)),
+      dayNumber: Math.min(6, Math.max(1, Number(rec.dayNumber) || idx + 1)),
       completed: Boolean(rec.completed),
+      completedAt: typeof rec.completedAt === 'string' ? rec.completedAt : '',
       highlighted: Boolean(rec.highlighted),
       highlightTone: tone,
       personalNote: clampText(rec.personalNote, BLUEPRINT_LIMITS.personalNoteMax, ''),
       quizAnswers: normalizeQuizAnswers(rec.quizAnswers),
+      quizAnsweredAt: Array.isArray(rec.quizAnsweredAt) ? rec.quizAnsweredAt.slice(0, 5).map((value) => typeof value === 'string' ? value : '') : [],
       reflectionCompleted: Boolean(rec.reflectionCompleted),
+      reflectionCompletedAt: typeof rec.reflectionCompletedAt === 'string' ? rec.reflectionCompletedAt : '',
     };
   });
 
   return {
     planId: sanitizeId(String(data.planId || planId), 'plan'),
     ownerId: sanitizeId(String(data.ownerId || userId), 'user'),
-    completedCount: Math.min(7, Math.max(0, Number(data.completedCount) || 0)),
+    completedCount: Math.min(6, Math.max(0, Number(data.completedCount) || 0)),
     days,
     reminder: normalizeReminder(
       data.reminder && typeof data.reminder === 'object'
@@ -707,11 +713,11 @@ function hydrateMemberPrivateReflections(
 ): MemberPrivateReflections {
   const createdMs = toMillis(data.createdAt);
   const updatedMs = toMillis(data.updatedAt);
-  const rawDays = Array.isArray(data.days) ? data.days.slice(0, 7) : [];
+  const rawDays = Array.isArray(data.days) ? data.days.slice(0, 6) : [];
   const days: MemberDayReflections[] = rawDays.map((item, idx) => {
     const rec = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
     return {
-      dayNumber: Math.min(7, Math.max(1, Number(rec.dayNumber) || idx + 1)),
+      dayNumber: Math.min(6, Math.max(1, Number(rec.dayNumber) || idx + 1)),
       answers: normalizeReflectionAnswers(rec.answers),
     };
   });
@@ -725,15 +731,32 @@ function hydrateMemberPrivateReflections(
   };
 }
 
+async function fetchAllOwnedProgressDocuments(
+  path: string,
+  userId: string
+): Promise<Array<QueryDocumentSnapshot<DocumentData>>> {
+  const docs: Array<QueryDocumentSnapshot<DocumentData>> = [];
+  let cursor: QueryDocumentSnapshot<DocumentData> | undefined;
+  do {
+    const ref = collection(db, path);
+    const page = cursor
+      ? query(ref, where('ownerId', '==', userId), startAfter(cursor), limit(100))
+      : query(ref, where('ownerId', '==', userId), limit(100));
+    const snap = await getDocs(page);
+    docs.push(...snap.docs);
+    cursor = snap.docs.length === 100 ? snap.docs[snap.docs.length - 1] : undefined;
+  } while (cursor);
+  return docs;
+}
+
 export async function fetchMemberPrivateReflectionsMap(
   userId: string
 ): Promise<Record<string, MemberPrivateReflections>> {
   const path = `users/${userId}/privateReflections`;
   try {
-    const q = query(collection(db, path), where('ownerId', '==', userId), limit(50));
-    const snap = await getDocs(q);
+    const docs = await fetchAllOwnedProgressDocuments(path, userId);
     const map: Record<string, MemberPrivateReflections> = {};
-    for (const d of snap.docs) {
+    for (const d of docs) {
       const refItem = hydrateMemberPrivateReflections(d.id, userId, d.data() as Record<string, unknown>);
       map[refItem.planId] = refItem;
     }
@@ -780,10 +803,9 @@ export async function fetchMemberProgressMap(
 ): Promise<Record<string, MemberPlanProgress>> {
   const path = `users/${userId}/progress`;
   try {
-    const q = query(collection(db, path), where('ownerId', '==', userId), limit(50));
-    const snap = await getDocs(q);
+    const docs = await fetchAllOwnedProgressDocuments(path, userId);
     const map: Record<string, MemberPlanProgress> = {};
-    for (const d of snap.docs) {
+    for (const d of docs) {
       const progress = hydrateMemberProgress(d.id, userId, d.data() as Record<string, unknown>);
       map[progress.planId] = progress;
     }
@@ -830,29 +852,41 @@ export async function saveMemberProgress(
 export async function fetchGroupMembers(areaId = ''): Promise<GroupMemberRecord[]> {
   const path = 'members';
   try {
-    const q = areaId
-      ? query(collection(db, path), where('areaId', '==', areaId), limit(100))
-      : query(collection(db, path), limit(100));
-    const snap = await getDocs(q);
-    const rows = snap.docs.map((d) => {
-      const data = d.data();
-      const createdMs = toMillis(data.createdAt);
-      const updatedMs = toMillis(data.updatedAt);
-      return {
-        createdMs,
-        member: {
-          uid: sanitizeId(String(data.uid || d.id), 'member'),
-          displayName: clampText(data.displayName, 80, 'Miembro'),
-          active: Boolean(data.active),
-          role: 'member' as const,
-          areaId: clampText(data.areaId, 128, ''),
-          joinedAtIso: createdMs ? new Date(createdMs).toISOString() : undefined,
-          updatedAtIso: updatedMs ? new Date(updatedMs).toISOString() : undefined,
-        },
-      };
-    });
+    const rows: Array<{ createdMs: number; member: GroupMemberRecord }> = [];
+    let cursor: QueryDocumentSnapshot<DocumentData> | undefined;
+
+    do {
+      const membersRef = collection(db, path);
+      const pageQuery = areaId
+        ? cursor
+          ? query(membersRef, where('areaId', '==', areaId), startAfter(cursor), limit(100))
+          : query(membersRef, where('areaId', '==', areaId), limit(100))
+        : cursor
+          ? query(membersRef, startAfter(cursor), limit(100))
+          : query(membersRef, limit(100));
+      const snap = await getDocs(pageQuery);
+      for (const d of snap.docs) {
+        const data = d.data();
+        const createdMs = toMillis(data.createdAt);
+        const updatedMs = toMillis(data.updatedAt);
+        rows.push({
+          createdMs,
+          member: {
+            uid: sanitizeId(String(data.uid || d.id), 'member'),
+            displayName: clampText(data.displayName, 80, 'Miembro'),
+            active: Boolean(data.active),
+            role: 'member' as const,
+            areaId: clampText(data.areaId, 128, ''),
+            joinedAtIso: createdMs ? new Date(createdMs).toISOString() : undefined,
+            updatedAtIso: updatedMs ? new Date(updatedMs).toISOString() : undefined,
+          },
+        });
+      }
+      cursor = snap.docs.length === 100 ? snap.docs[snap.docs.length - 1] : undefined;
+    } while (cursor);
+
     rows.sort((a, b) => b.createdMs - a.createdMs);
-    return rows.map((r) => r.member);
+    return rows.map((row) => row.member);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -912,17 +946,22 @@ export async function toggleMemberActive(memberUid: string, active: boolean): Pr
 export async function fetchMembersComplianceForAdmin(
   members: GroupMemberRecord[]
 ): Promise<MemberComplianceSummary[]> {
-  const results = await Promise.all(
-    members.slice(0, 50).map(async (member) => {
-      try {
-        const progressByPlanId = await fetchMemberProgressMap(member.uid);
-        return { member, progressByPlanId };
-      } catch {
-        return { member, progressByPlanId: {} };
-      }
-    })
-  );
-  return results;
+  const summaries: MemberComplianceSummary[] = [];
+  const batchSize = 8;
+  for (let offset = 0; offset < members.length; offset += batchSize) {
+    const batch = await Promise.all(
+      members.slice(offset, offset + batchSize).map(async (member) => {
+        try {
+          const progressByPlanId = await fetchMemberProgressMap(member.uid);
+          return { member, progressByPlanId };
+        } catch {
+          return { member, progressByPlanId: {} };
+        }
+      })
+    );
+    summaries.push(...batch);
+  }
+  return summaries;
 }
 
 export async function fetchUserCustomVerses(userId: string): Promise<HighlightedVerseItem[]> {

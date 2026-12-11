@@ -1,11 +1,15 @@
 import { useState } from 'react';
 import { Check, CheckCircle2, Eye, RefreshCw, ShieldCheck, Trash2, UserCheck, UserX, X, XCircle } from 'lucide-react';
-import type { GroupDevotional, GroupMemberRecord, MemberComplianceSummary } from '../types/devotional';
+import type { ChurchArea, GroupDevotional, GroupMemberRecord, MemberComplianceSummary } from '../types/devotional';
+import { WeeklyReportDownload } from './WeeklyReportDownload';
 import { summarizeMemberPlanQuiz } from '../utils/planLogic';
 
 interface GroupMembersViewProps {
   summaries: MemberComplianceSummary[];
   devotionals: GroupDevotional[];
+  reportDevotionals?: GroupDevotional[];
+  areas?: ChurchArea[];
+  isAdmin?: boolean;
   isLoading: boolean;
   onRefresh: () => Promise<void>;
   onToggleMemberActive?: (uid: string, nextActive: boolean) => Promise<void>;
@@ -17,6 +21,9 @@ interface GroupMembersViewProps {
 export function GroupMembersView({
   summaries,
   devotionals,
+  reportDevotionals = [],
+  areas = [],
+  isAdmin = false,
   isLoading,
   onRefresh,
   onToggleMemberActive,
@@ -24,7 +31,7 @@ export function GroupMembersView({
   title = 'Miembros del grupo',
   description = 'Revisa el avance de los miembros.',
 }: GroupMembersViewProps) {
-  const publishedPlans = devotionals.filter((d) => d.published);
+  const publishedPlans = devotionals.filter((d) => isAdmin || d.published);
   const [memberToDelete, setMemberToDelete] = useState<GroupMemberRecord | null>(null);
   const [deletingMemberUid, setDeletingMemberUid] = useState<string | null>(null);
   const [selectedAudit, setSelectedAudit] = useState<{
@@ -32,6 +39,7 @@ export function GroupMembersView({
     planTitle: string;
     audit: ReturnType<typeof summarizeMemberPlanQuiz>;
   } | null>(null);
+  const reportPlanList = reportDevotionals.length > 0 ? reportDevotionals : devotionals;
 
   return (
     <section className="max-w-6xl mx-auto px-4 sm:px-6 py-10 lg:py-12 space-y-8">
@@ -45,7 +53,15 @@ export function GroupMembersView({
           </p>
         </div>
 
-        <button
+        <div className="flex flex-wrap items-center gap-2">
+          <WeeklyReportDownload
+            summaries={summaries}
+            devotionals={reportPlanList}
+            areas={areas}
+            title={isAdmin ? 'Fuego Nuevo · Reporte general' : 'Fuego Nuevo · ' + title}
+            isLoading={isLoading}
+          />
+          <button
           type="button"
           onClick={() => void onRefresh()}
           disabled={isLoading}
@@ -53,7 +69,8 @@ export function GroupMembersView({
         >
           <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
           <span>Actualizar lista</span>
-        </button>
+          </button>
+        </div>
       </div>
 
       {summaries.length === 0 ? (
@@ -69,7 +86,7 @@ export function GroupMembersView({
         <div className="space-y-4">
           {summaries.map(({ member, progressByPlanId }) => {
             const totalPublished = publishedPlans.length;
-            const totalDaysTarget = totalPublished * 7;
+            const totalDaysTarget = totalPublished * 6;
             const totalCompletedDays = publishedPlans.reduce((sum, plan) => {
               const prog = progressByPlanId[plan.id];
               return sum + (prog?.completedCount ?? 0);
@@ -108,7 +125,7 @@ export function GroupMembersView({
                       {publishedPlans.map((plan) => {
                         const prog = progressByPlanId[plan.id];
                         const done = prog?.completedCount ?? 0;
-                        const total = plan.days.length || 7;
+                        const total = plan.days.length || 6;
                         const pct = Math.round((done / total) * 100);
                         const quizSummary = summarizeMemberPlanQuiz(plan, prog);
                         return (
@@ -160,8 +177,9 @@ export function GroupMembersView({
                                 className="inline-flex items-center gap-1 text-[#234232] hover:text-[#1A3326] font-medium shrink-0 underline decoration-[#A8C5B5] underline-offset-2"
                               >
                                 <Eye className="w-3 h-3" aria-hidden="true" />
-                                <span>Ver 5 preguntas</span>
+                                <span>Ver respuestas</span>
                               </button>
+
                             </div>
                           </div>
                         );
@@ -307,7 +325,7 @@ export function GroupMembersView({
             <div className="px-5 sm:px-6 py-3 bg-[#FAF8F4] border-b border-[#E6E0D6] flex items-center justify-between gap-3 text-xs">
               <div className="flex items-center gap-2 text-[#234232] font-medium">
                 <ShieldCheck className="w-4 h-4 shrink-0 text-[#234232]" aria-hidden="true" />
-                <span>Privacidad protegida: Las 3 preguntas de meditación son personales del miembro y no son accesibles para el administrador.</span>
+                <span>Este panel muestra las respuestas de comprensión. Las respuestas escritas de meditación se mantienen privadas y no aparecen aquí ni en el informe PDF.</span>
               </div>
               <span className="font-medium text-[#1C1917] shrink-0 tabular-nums">
                 {selectedAudit.audit.correctCount} / {selectedAudit.audit.totalQuestions} aciertos
@@ -374,6 +392,8 @@ export function GroupMembersView({
           </div>
         </div>
       )}
+
+
     </section>
   );
 }

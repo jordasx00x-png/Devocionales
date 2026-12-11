@@ -30,11 +30,14 @@ export interface GroupDevotionalDayContent {
 export interface MemberDayState {
   dayNumber: number;
   completed: boolean;
+  completedAt?: string; // Fecha ISO del día completado, para reportes semanales
   highlighted: boolean;
   highlightTone: HighlightTone;
   personalNote: string;
   quizAnswers: number[]; // -1 = sin responder, 0..3 = opción elegida
+  quizAnsweredAt?: string[]; // Fecha de cada respuesta de comprensión
   reflectionCompleted: boolean; // Solo indica si respondió todas las preguntas; nunca incluye el texto
+  reflectionCompletedAt?: string; // Solo la fecha, sin el texto privado
   reflectionAnswers: string[]; // Respuestas privadas por cada pregunta para meditar (nunca en progress compartido con admin)
 }
 

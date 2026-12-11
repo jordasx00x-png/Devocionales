@@ -703,7 +703,7 @@ export default function App() {
   ) => {
     if (!isAdmin) return;
     setIsGenerating(true);
-    setGenerationStage('Redactando devocional de 7 días...');
+    setGenerationStage('Redactando devocional de 6 días...');
     setGenerateError(null);
     try {
       const data = await postJsonSafe<{
@@ -1080,9 +1080,40 @@ export default function App() {
     persistOwnProgress(
       activePlan,
       (currentPlan) => {
-        const updatedDays = currentPlan.days.map((d) =>
-          d.dayNumber === dayNumber ? { ...d, ...patch } : d
-        );
+        const changedAt = new Date().toISOString();
+        const updatedDays = currentPlan.days.map((d) => {
+          if (d.dayNumber !== dayNumber) return d;
+          const nextDay = { ...d, ...patch };
+
+          if ('completed' in patch) {
+            nextDay.completedAt = patch.completed
+              ? (d.completed ? d.completedAt || '' : changedAt)
+              : '';
+          }
+
+          if ('reflectionAnswers' in patch) {
+            const allReflectionAnswersProvided =
+              nextDay.questions.length > 0 &&
+              nextDay.questions.every((_, questionIndex) => Boolean(nextDay.reflectionAnswers?.[questionIndex]?.trim()));
+            nextDay.reflectionCompletedAt = allReflectionAnswersProvided
+              ? (d.reflectionCompleted ? d.reflectionCompletedAt || '' : changedAt)
+              : '';
+          }
+
+          if ('quizAnswers' in patch) {
+            const oldAnswers = d.quizAnswers || [];
+            const oldAnswerDates = d.quizAnsweredAt || [];
+            const newAnswers = nextDay.quizAnswers || [];
+            nextDay.quizAnsweredAt = Array.from({ length: Math.min(5, Math.max(newAnswers.length, nextDay.comprehensionQuiz.length)) }, (_, index) => {
+              const answer = newAnswers[index] ?? -1;
+              if (answer < 0) return '';
+              if (answer === oldAnswers[index] && oldAnswerDates[index]) return oldAnswerDates[index];
+              return changedAt;
+            });
+          }
+
+          return nextDay;
+        });
         return sanitizePlan(
           { ...currentPlan, days: updatedDays },
           currentPlan.ownerId,
@@ -1203,6 +1234,24 @@ export default function App() {
         ? 'Miembro del grupo'
         : null;
 
+  const memberSummariesForView = useMemo(() => {
+    if (!leaderArea || !user) return memberSummaries;
+    const leaderSummary: MemberComplianceSummary = {
+      member: {
+        uid: user.uid,
+        displayName: accountDisplayName || user.displayName || user.email?.split('@')[0] || 'Encargado',
+        active: !memberPaused,
+        role: 'member',
+        areaId: leaderArea.id,
+      },
+      progressByPlanId: memberProgressMap,
+    };
+    return [
+      ...memberSummaries.filter((summary) => summary.member.uid !== user.uid),
+      leaderSummary,
+    ];
+  }, [leaderArea, user, memberSummaries, accountDisplayName, memberPaused, memberProgressMap]);
+
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF8F4] text-[#1C1917]">
       <TopNav
@@ -1318,7 +1367,21 @@ export default function App() {
                   setSelectedDayNumber(1);
                   setActiveTab('reader');
                 }}
-                onAssignToArea={async (devotionalId) => {
+                onRemoveFromArea={async () => {
+                   const area = leaderArea;
+                   if (!area) return;
+                   try {
+                     await saveChurchAreaDevotional(area.id, '');
+                     setLeaderArea((current) => current?.id === area.id ? { ...current, assignedDevotionalId: '' } : current);
+                     setActivePlanId((current) => current === area.assignedDevotionalId ? null : current);
+                     showToast('Devocional quitado del equipo. Elige otro cuando quieras.');
+                   } catch (error) {
+                     console.error('Could not remove devotional from area:', error);
+                     showToast('No se pudo quitar el devocional. Revisa la conexión y vuelve a intentar.');
+                     throw error;
+                   }
+                 }}
+                 onAssignToArea={async (devotionalId) => {
                   const selectedPlan = groupDevotionals.find((plan) => plan.id === devotionalId);
                   if (!selectedPlan || !selectedPlan.published) {
                     showToast('Ese devocional ya no está disponible para los encargados. Actualiza la lista.');
@@ -1359,8 +1422,11 @@ export default function App() {
 
             {(isAdmin || leaderArea) && safeTab === 'members' && (
               <GroupMembersView
-                summaries={memberSummaries}
+                summaries={memberSummariesForView}
                 devotionals={isAdmin ? groupDevotionals : groupDevotionals.filter((item) => item.id === leaderArea?.assignedDevotionalId).map((item) => ({ ...item, published: true }))}
+                reportDevotionals={groupDevotionals.filter((item) => item.published)}
+                areas={isAdmin ? churchAreas : leaderArea ? [leaderArea] : []}
+                isAdmin={isAdmin}
                 isLoading={isLoadingMembers}
                 onRefresh={refreshMembersOverview}
                 onToggleMemberActive={isAdmin ? handleToggleMemberAccess : undefined}

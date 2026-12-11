@@ -1,0 +1,13 @@
+{
+  "name": "devocionales-weekly-reports",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Generates and emails weekly devotional progress PDFs.",
+  "engines": {
+    "node": "22"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.4.0",
+    "nodemailer": "^7.0.5"
+  }
+}

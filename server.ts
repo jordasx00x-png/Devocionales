@@ -69,10 +69,10 @@ const PLAN_RESPONSE_SCHEMA = {
   properties: {
     title: { type: Type.STRING, description: 'Título editorial distintivo y memorable en español (máx 90 caracteres).' },
     subtitle: { type: Type.STRING, description: 'Subtítulo que resuma la tesis espiritual o teológica de la semana (máx 150 caracteres).' },
-    weeklySummary: { type: Type.STRING, description: 'Introducción panorámica de 3 oraciones que trace el arco progresivo de los 7 días (máx 600 caracteres).' },
+    weeklySummary: { type: Type.STRING, description: 'Introducción panorámica de 3 oraciones que trace el arco progresivo de los 6 días (máx 600 caracteres).' },
     days: {
       type: Type.ARRAY,
-      description: 'Exactamente 7 días con progresión temática y bíblica clara.',
+      description: 'Exactamente 6 días con progresión temática y bíblica clara.',
       items: {
         type: Type.OBJECT,
         properties: {
@@ -130,10 +130,10 @@ const OUTLINE_RESPONSE_SCHEMA = {
   properties: {
     title: { type: Type.STRING, description: 'Título editorial distintivo y memorable en español (máx 90 caracteres).' },
     subtitle: { type: Type.STRING, description: 'Subtítulo que resuma la tesis espiritual o teológica de la semana (máx 150 caracteres).' },
-    weeklySummary: { type: Type.STRING, description: 'Introducción panorámica de 3 oraciones que trace el arco progresivo de los 7 días (máx 600 caracteres).' },
+    weeklySummary: { type: Type.STRING, description: 'Introducción panorámica de 3 oraciones que trace el arco progresivo de los 6 días (máx 600 caracteres).' },
     days: {
       type: Type.ARRAY,
-      description: 'Exactamente 7 días con progresión temática y bíblica distinta (sin repetir pasajes).',
+      description: 'Exactamente 6 días con progresión temática y bíblica distinta (sin repetir pasajes).',
       items: {
         type: Type.OBJECT,
         properties: {
@@ -246,7 +246,7 @@ REGLAS DE CALIDAD EDITORIAL Y TEOLÓGICA:
    - Párrafo 2: Desentraña el movimiento del pasaje bíblico en su contexto.
    - Párrafo 3: Conecta la enseñanza con la obra y el carácter de Cristo / el evangelio de gracia (no mero moralismo de esfuerzo propio).
    - Párrafo 4: Traduce la verdad bíblica a situaciones concretas del trabajo, las relaciones, el cansancio o las decisiones cotidianas.
-5. Progresión semanal coherente: los 7 días deben formar un arco narrativo claro sin repetir ideas ni pasajes idénticos entre días.`;
+5. Progresión semanal coherente: los 6 días deben formar un arco narrativo claro sin repetir ideas ni pasajes idénticos entre días.`;
 
 async function startServer() {
   const app = express();
@@ -285,7 +285,7 @@ async function startServer() {
           : 'Enfoque devocional contemplativo de alta densidad espiritual: tono literario, honesto con las luchas del corazón, contemplativo y cristocéntrico.';
 
     const prompt = [
-      `Diseña y redacta un plan semanal completo y profundamente desarrollado de exactamente 7 días en español.`,
+      `Diseña y redacta un plan semanal completo y profundamente desarrollado de exactamente 6 días en español.`,
       `Tema o libro bíblico: "${safeTheme}".`,
       `Estilo: ${focusInstruction}`,
       `Tiempo diario de lectura y meditación: ${safeMinutes} minutos.`,
@@ -397,7 +397,7 @@ Devuelve ÚNICAMENTE un objeto JSON válido (sin texto adicional ni bloques mark
 }`;
 
   const OUTLINE_JSON_HINT = `
-Devuelve ÚNICAMENTE un objeto JSON válido (sin texto adicional ni bloques markdown) con exactamente 7 días y esta estructura:
+Devuelve ÚNICAMENTE un objeto JSON válido (sin texto adicional ni bloques markdown) con exactamente 6 días y esta estructura:
 {
   "title": "string",
   "subtitle": "string",
@@ -677,12 +677,12 @@ Devuelve ÚNICAMENTE un objeto JSON válido (sin texto adicional ni bloques mark
           : 'devocional contemplativo profundo';
 
     return [
-      `Diseña la estructura editorial completa de un plan semanal de exactamente 7 días en español.`,
+      `Diseña la estructura editorial completa de un plan semanal de exactamente 6 días en español.`,
       `Tema o libro bíblico: "${built.safeTheme}".`,
       `Enfoque: ${focusDesc}.`,
       `Versión bíblica: ${built.safeVersion}.`,
       built.safeNotes ? `Matiz o contexto del grupo/lector: ${built.safeNotes}` : '',
-      `Elige 7 pasajes distintos con una progresión teológica y narrativa clara (del diagnóstico o contexto inicial hasta la esperanza y práctica final). Para cada día entrega dayNumber (1..7), dayLabel ("Día 1".."Día 7"), un título evocador (no genérico), passageRef, keyVerseRef y el texto fiel de keyVerseText.`,
+      `Elige 6 pasajes distintos con una progresión teológica y narrativa clara (del diagnóstico o contexto inicial hasta la esperanza y práctica final). Para cada día entrega dayNumber (1..6), dayLabel ("Día 1".."Día 6"), un título evocador (no genérico), passageRef, keyVerseRef y el texto fiel de keyVerseText.`,
     ]
       .filter(Boolean)
       .join('\n');
@@ -779,7 +779,7 @@ Devuelve ÚNICAMENTE un objeto JSON válido (sin texto adicional ni bloques mark
             estimatedMinutes: built.safeMinutes,
             bibleVersion: built.safeVersion,
             weeklySummary: parsed.weeklySummary,
-            days: parsed.days.slice(0, 7),
+            days: parsed.days.slice(0, 6),
           },
         };
       },
@@ -944,7 +944,7 @@ Devuelve ÚNICAMENTE un objeto JSON válido (sin texto adicional ni bloques mark
           estimatedMinutes: built.safeMinutes,
           bibleVersion: built.safeVersion,
           weeklySummary: parsed.weeklySummary,
-          days: (parsed.days as unknown[]).slice(0, 7),
+          days: (parsed.days as unknown[]).slice(0, 6),
         },
       });
     } catch (err) {
@@ -992,17 +992,17 @@ Devuelve ÚNICAMENTE un objeto JSON válido (sin texto adicional ni bloques mark
         }>(outlinePrompt, OUTLINE_RESPONSE_SCHEMA, OUTLINE_JSON_HINT);
 
         if (!outline || !Array.isArray(outline.days) || outline.days.length === 0) {
-          return { error: 'No se pudo estructurar el devocional de 7 días. Inténtalo de nuevo.' };
+          return { error: 'No se pudo estructurar el devocional de 6 días. Inténtalo de nuevo.' };
         }
 
-        const outlineDays = outline.days.slice(0, 7).map((d, idx) => ({
+        const outlineDays = outline.days.slice(0, 6).map((d, idx) => ({
           ...d,
           dayNumber: Number(d.dayNumber) || idx + 1,
           dayLabel: typeof d.dayLabel === 'string' && d.dayLabel.trim() ? d.dayLabel : `Día ${idx + 1}`,
         }));
 
-        const firstHalf = outlineDays.slice(0, 4);
-        const secondHalf = outlineDays.slice(4, 7);
+        const firstHalf = outlineDays.slice(0, 3);
+        const secondHalf = outlineDays.slice(3, 6);
 
         const batchPromises: Array<Promise<{ days?: Array<Record<string, unknown>> }>> = [
           runAiJsonWithRetry<{ days?: Array<Record<string, unknown>> }>(

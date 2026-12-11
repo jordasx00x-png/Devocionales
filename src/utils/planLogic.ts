@@ -209,7 +209,7 @@ export function normalizeDayContent(
   day: Partial<GroupDevotionalDayContent>,
   index: number
 ): GroupDevotionalDayContent {
-  const dayNumber = Math.min(7, Math.max(1, Number(day.dayNumber) || index + 1));
+  const dayNumber = Math.min(6, Math.max(1, Number(day.dayNumber) || index + 1));
 
   const rawQuestions = Array.isArray(day.questions)
     ? day.questions
@@ -290,11 +290,14 @@ export function normalizeDay(day: Partial<DevotionalDay>, index: number): Devoti
   return {
     ...content,
     completed: Boolean(day.completed),
+    completedAt: typeof day.completedAt === 'string' ? day.completedAt : '',
     highlighted: Boolean(day.highlighted),
     highlightTone: tone,
     personalNote: clampText(day.personalNote, BLUEPRINT_LIMITS.personalNoteMax, ''),
     quizAnswers: normalizeQuizAnswers(day.quizAnswers),
+    quizAnsweredAt: Array.isArray(day.quizAnsweredAt) ? day.quizAnsweredAt.slice(0, 5).map((value) => typeof value === 'string' ? value : '') : [],
     reflectionCompleted: Boolean(day.reflectionCompleted),
+    reflectionCompletedAt: typeof day.reflectionCompletedAt === 'string' ? day.reflectionCompletedAt : '',
     reflectionAnswers: normalizeReflectionAnswers(day.reflectionAnswers),
   };
 }
@@ -314,7 +317,7 @@ export function sanitizePlan(
     ? Math.min(60, Math.max(5, Math.round(rawMinutes)))
     : 10;
 
-  const rawDays = Array.isArray(plan.days) ? plan.days.slice(0, 7) : [];
+  const rawDays = Array.isArray(plan.days) ? plan.days.slice(0, 6) : [];
   const days: DevotionalDay[] =
     rawDays.length > 0
       ? rawDays.map((d, idx) => normalizeDay(d, idx))
@@ -375,7 +378,7 @@ export function buildGroupDevotionalPayload(
     bibleVersion: safe.bibleVersion,
     weeklySummary: safe.weeklySummary,
     published: Boolean(published),
-    days: safe.days.slice(0, 7).map((d, idx) => normalizeDayContent(d, idx)),
+    days: safe.days.slice(0, 6).map((d, idx) => normalizeDayContent(d, idx)),
   };
 }
 
@@ -389,19 +392,22 @@ export function extractMemberProgressPayload(
   ownerId: string
 ): Omit<MemberPlanProgress, 'createdAtIso' | 'updatedAtIso'> {
   const safeOwnerId = sanitizeId(ownerId, 'user');
-  const days: Array<Omit<MemberDayState, 'reflectionAnswers'>> = plan.days.slice(0, 7).map((d, idx) => {
+  const days: Array<Omit<MemberDayState, 'reflectionAnswers'>> = plan.days.slice(0, 6).map((d, idx) => {
     const tone: HighlightTone =
       d.highlightTone === 'amber' || d.highlightTone === 'sage' || d.highlightTone === 'stone'
         ? d.highlightTone
         : 'amber';
     return {
-      dayNumber: Math.min(7, Math.max(1, Number(d.dayNumber) || idx + 1)),
+      dayNumber: Math.min(6, Math.max(1, Number(d.dayNumber) || idx + 1)),
       completed: Boolean(d.completed),
+      completedAt: typeof d.completedAt === 'string' ? d.completedAt : '',
       highlighted: Boolean(d.highlighted),
       highlightTone: tone,
       personalNote: clampText(d.personalNote, BLUEPRINT_LIMITS.personalNoteMax, ''),
       quizAnswers: normalizeQuizAnswers(d.quizAnswers),
+      quizAnsweredAt: Array.isArray(d.quizAnsweredAt) ? d.quizAnsweredAt.slice(0, 5).map((value) => typeof value === 'string' ? value : '') : [],
       reflectionCompleted: d.questions.length > 0 && d.questions.every((_, questionIndex) => Boolean(d.reflectionAnswers?.[questionIndex]?.trim())),
+      reflectionCompletedAt: typeof d.reflectionCompletedAt === 'string' ? d.reflectionCompletedAt : '',
     };
   });
   const completedCount = days.filter((d) => d.completed).length;
@@ -424,8 +430,8 @@ export function extractPrivateReflectionsPayload(
   ownerId: string
 ): Omit<MemberPrivateReflections, 'createdAtIso' | 'updatedAtIso'> {
   const safeOwnerId = sanitizeId(ownerId, 'user');
-  const days: MemberDayReflections[] = plan.days.slice(0, 7).map((d, idx) => ({
-    dayNumber: Math.min(7, Math.max(1, Number(d.dayNumber) || idx + 1)),
+  const days: MemberDayReflections[] = plan.days.slice(0, 6).map((d, idx) => ({
+    dayNumber: Math.min(6, Math.max(1, Number(d.dayNumber) || idx + 1)),
     answers: normalizeReflectionAnswers(d.reflectionAnswers).map((a) => a.trim()),
   }));
 
@@ -459,8 +465,8 @@ export function mergeGroupDevotionalWithProgress(
     }
   }
 
-  const mergedDays: DevotionalDay[] = devotional.days.slice(0, 7).map((content, idx) => {
-    const dayNumber = Math.min(7, Math.max(1, Number(content.dayNumber) || idx + 1));
+  const mergedDays: DevotionalDay[] = devotional.days.slice(0, 6).map((content, idx) => {
+    const dayNumber = Math.min(6, Math.max(1, Number(content.dayNumber) || idx + 1));
     const userState = progressByDay.get(dayNumber);
     const userReflections = reflectionsByDay.get(dayNumber) ?? [];
     const tone: HighlightTone =
@@ -473,11 +479,14 @@ export function mergeGroupDevotionalWithProgress(
     return {
       ...normalizeDayContent(content, idx),
       completed: Boolean(userState?.completed),
+      completedAt: userState?.completedAt || '',
       highlighted: Boolean(userState?.highlighted),
       highlightTone: tone,
       personalNote: clampText(userState?.personalNote, BLUEPRINT_LIMITS.personalNoteMax, ''),
       quizAnswers: normalizeQuizAnswers(userState?.quizAnswers),
+      quizAnsweredAt: Array.isArray(userState?.quizAnsweredAt) ? userState.quizAnsweredAt : [],
       reflectionCompleted: Boolean(userState?.reflectionCompleted),
+      reflectionCompletedAt: userState?.reflectionCompletedAt || '',
       reflectionAnswers: userReflections,
     };
   });
@@ -539,8 +548,8 @@ export function summarizeMemberPlanQuiz(
   let totalCorrect = 0;
   let totalQuestions = 0;
 
-  const days: DayQuizAuditItem[] = devotional.days.slice(0, 7).map((dayContent, idx) => {
-    const dayNum = Math.min(7, Math.max(1, Number(dayContent.dayNumber) || idx + 1));
+  const days: DayQuizAuditItem[] = devotional.days.slice(0, 6).map((dayContent, idx) => {
+    const dayNum = Math.min(6, Math.max(1, Number(dayContent.dayNumber) || idx + 1));
     const dayProg = progressByDay.get(dayNum);
     const quizArr = normalizeComprehensionQuiz(dayContent.comprehensionQuiz);
     const selections = quizAnswersToRecord(dayProg?.quizAnswers);
@@ -668,7 +677,7 @@ export function buildSharedPlanPayload(
     estimatedMinutes: plan.estimatedMinutes,
     bibleVersion: clampText(plan.bibleVersion, BLUEPRINT_LIMITS.bibleVersionMax, 'Reina-Valera 1960'),
     weeklySummary: clampText(plan.weeklySummary, BLUEPRINT_LIMITS.weeklySummaryMax, ''),
-    days: plan.days.slice(0, 7).map((d, idx) => normalizeDayContent(d, idx)),
+    days: plan.days.slice(0, 6).map((d, idx) => normalizeDayContent(d, idx)),
   };
 }
 
