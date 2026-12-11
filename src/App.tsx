@@ -49,6 +49,7 @@ import {
   saveMemberPrivateReflections,
   saveMemberProgress,
   savePersistedGroupDevotionals,
+  replacePersistedGroupDevotionals,
   toggleMemberActive,
   saveMemberDisplayName,
   saveAccountDisplayName,
@@ -282,7 +283,7 @@ export default function App() {
 
         setMemberPaused(false);
         const [devotionalResult, progressResult, reflectionResult, verseResult] = await Promise.allSettled([
-          fetchGroupDevotionals(adminFlag, nextUser, Boolean(currentLeaderArea), (currentMemberArea || currentLeaderArea)?.assignedDevotionalId || ''),
+          fetchGroupDevotionals(adminFlag, Boolean(currentLeaderArea), (currentMemberArea || currentLeaderArea)?.assignedDevotionalId || ''),
           fetchMemberProgressMap(nextUser.uid),
           adminFlag
             ? Promise.resolve({} as Record<string, MemberPrivateReflections>)
@@ -292,20 +293,28 @@ export default function App() {
         let groupSyncFailed = false;
         const failedSyncSections: string[] = [];
 
-        if (devotionalResult.status === 'fulfilled' && devotionalResult.value.length > 0) {
-          setGroupDevotionals(devotionalResult.value);
-          savePersistedGroupDevotionals(devotionalResult.value);
-          setActivePlanId((curr) => (currentMemberArea || currentLeaderArea)?.assignedDevotionalId || curr || devotionalResult.value[0]?.id || null);
+        if (devotionalResult.status === 'fulfilled') {
+          const cloudPlans = devotionalResult.value;
+          setGroupDevotionals(cloudPlans);
+          replacePersistedGroupDevotionals(cloudPlans);
+          const assignedId = (currentMemberArea || currentLeaderArea)?.assignedDevotionalId || '';
+          setActivePlanId((current) => {
+            if (assignedId && cloudPlans.some((plan) => plan.id === assignedId)) return assignedId;
+            if (current && cloudPlans.some((plan) => plan.id === current)) return current;
+            return cloudPlans[0]?.id ?? null;
+          });
         } else {
-          if (devotionalResult.status === 'rejected') {
-            groupSyncFailed = true;
-            console.error('Could not load group devotionals from Firestore:', devotionalResult.reason);
-          }
+          groupSyncFailed = true;
+          console.error('Could not load group devotionals from Firestore:', devotionalResult.reason);
           const cached = loadPersistedGroupDevotionals();
           const areaScopedMember = Boolean(currentLeaderArea || currentMemberArea?.leaderUid);
           const visible = adminFlag ? cached : areaScopedMember ? [] : cached.filter((p) => p.published);
           setGroupDevotionals(visible);
-          setActivePlanId((curr) => (currentMemberArea || currentLeaderArea)?.assignedDevotionalId || curr || visible[0]?.id || null);
+          setActivePlanId((current) => {
+            const assignedId = (currentMemberArea || currentLeaderArea)?.assignedDevotionalId || '';
+            if (assignedId && visible.some((plan) => plan.id === assignedId)) return assignedId;
+            return current && visible.some((plan) => plan.id === current) ? current : visible[0]?.id ?? null;
+          });
         }
 
         if (progressResult.status === 'fulfilled') setMemberProgressMap(progressResult.value);
@@ -366,17 +375,19 @@ export default function App() {
   // Keep group devotional content current across the admin and member accounts.
   useEffect(() => {
     if (!authReady || !user || memberPaused || demoRole) return;
+    const assignedDevotionalId = (memberArea || leaderArea)?.assignedDevotionalId || '';
     return subscribeGroupDevotionals(
       isAdmin,
       Boolean(leaderArea),
+      assignedDevotionalId,
       (items) => {
         setGroupDevotionals(items);
-        savePersistedGroupDevotionals(items);
+        replacePersistedGroupDevotionals(items);
         setActivePlanId((current) => current || items[0]?.id || null);
       },
       () => showToast('No se pudo mantener la sincronización en vivo con Firebase. Se conserva la última copia disponible.')
     );
-  }, [authReady, demoRole, isAdmin, Boolean(leaderArea), memberPaused, showToast, user]);
+  }, [authReady, demoRole, isAdmin, Boolean(leaderArea), memberPaused, showToast, user, memberArea?.assignedDevotionalId, leaderArea?.assignedDevotionalId]);
 
   useEffect(() => {
     if (!authReady || !user || isAdmin) return;
@@ -392,11 +403,9 @@ export default function App() {
     );
   }, [authReady, user, isAdmin, memberArea?.id, leaderArea?.id, showToast]);
 
-  // Continuously guarantee that created devotionals are preserved in local storage
+  // Keep the local copy as an exact mirror of the latest authoritative list.
   useEffect(() => {
-    if (groupDevotionals.length > 0) {
-      savePersistedGroupDevotionals(groupDevotionals);
-    }
+    replacePersistedGroupDevotionals(groupDevotionals);
   }, [groupDevotionals]);
 
   useEffect(() => {
@@ -411,10 +420,10 @@ export default function App() {
 
   // Enforce strict client route isolation
   const safeTab: AppTab = useMemo(() => {
-    if (!isAdmin && (activeTab === 'create' || (activeTab === 'members' && !leaderArea))) {
+    if (!isAdmin && (activeTab === 'create' || ((activeTab === 'area-selection' || activeTab === 'members') && !leaderArea))) {
       return 'library';
     }
-    if (isAdmin && activeTab === 'verses') {
+    if (isAdmin && (activeTab === 'verses' || activeTab === 'area-selection')) {
       return 'library';
     }
     return activeTab;
@@ -422,7 +431,6 @@ export default function App() {
 
   // Merge group devotionals with ONLY this authenticated user's isolated progress
   const mergedPlans = useMemo(() => {
-    const selectedArea = memberArea || leaderArea;
     const visible = groupDevotionals.filter((gd) => {
       if (isAdmin) return true;
       if (leaderArea) return Boolean(leaderArea.assignedDevotionalId) && gd.id === leaderArea.assignedDevotionalId;
@@ -439,23 +447,28 @@ export default function App() {
     );
   }, [groupDevotionals, memberProgressMap, memberPrivateReflectionsMap, isAdmin, memberArea, leaderArea]);
 
-  // Admins and area leaders can browse the full library, including drafts.
-  // Regular members only receive the plan assigned/published for their area.
-  const libraryPlans = useMemo(() => {
-    if (!leaderArea || isAdmin) return mergedPlans;
-    return groupDevotionals.map((gd) =>
+  // The area reading page stays scoped to its current assignment. Leaders get a separate picker.
+  const availablePlans = useMemo(
+    () => groupDevotionals.map((gd) =>
       mergeGroupDevotionalWithProgress(
         gd,
         memberProgressMap[gd.id],
         memberPrivateReflectionsMap[gd.id]
       )
-    );
-  }, [groupDevotionals, mergedPlans, memberProgressMap, memberPrivateReflectionsMap, isAdmin, leaderArea]);
-
-  const activePlan = useMemo(
-    () => libraryPlans.find((p) => p.id === activePlanId) || mergedPlans[0] || libraryPlans[0] || null,
-    [libraryPlans, mergedPlans, activePlanId]
+    ),
+    [groupDevotionals, memberProgressMap, memberPrivateReflectionsMap]
   );
+
+  const libraryPlans = useMemo(
+    () => (isAdmin ? availablePlans : mergedPlans),
+    [isAdmin, availablePlans, mergedPlans]
+  );
+
+  const activePlan = useMemo(() => {
+    const canBrowseUnassigned = Boolean(leaderArea) && (activeTab === 'area-selection' || activeTab === 'reader');
+    const plans = canBrowseUnassigned ? availablePlans : libraryPlans;
+    return plans.find((p) => p.id === activePlanId) || mergedPlans[0] || libraryPlans[0] || null;
+  }, [activePlanId, activeTab, availablePlans, libraryPlans, mergedPlans, leaderArea]);
 
   const allHighlightedVerses = useMemo(() => {
     const fromPlans = extractPlanHighlightedVerses(mergedPlans);
@@ -893,26 +906,27 @@ export default function App() {
       showToast('Solo el administrador puede eliminar devocionales.');
       return;
     }
-    recordPlanIdAsDeleted(planId);
+    if (user) {
+      try {
+        await deleteGroupDevotional(planId);
+      } catch (err) {
+        console.error('Error deleting group devotional in cloud:', err);
+        showToast('No se pudo borrar en Firebase. El devocional sigue disponible para todos; inténtalo de nuevo.');
+        return;
+      }
+    } else {
+      recordPlanIdAsDeleted(planId);
+    }
     setGroupDevotionals((prev) => {
       const remaining = prev.filter((p) => p.id !== planId);
-      savePersistedGroupDevotionals(remaining);
+      replacePersistedGroupDevotionals(remaining);
       return remaining;
     });
     if (activePlanId === planId) {
       const next = groupDevotionals.find((p) => p.id !== planId);
       setActivePlanId(next?.id ?? null);
     }
-    if (user) {
-      try {
-        await deleteGroupDevotional(planId);
-      } catch (err) {
-        console.error('Error deleting group devotional in cloud:', err);
-        showToast('Devocional eliminado localmente.');
-        return;
-      }
-    }
-    showToast('Devocional eliminado definitivamente por el administrador.');
+    showToast('Devocional eliminado de Firebase y de todos los equipos.');
   };
 
   const handleToggleMemberAccess = async (uid: string, nextActive: boolean) => {
@@ -1224,6 +1238,7 @@ export default function App() {
                 plans={libraryPlans}
                 activePlanId={activePlan?.id ?? null}
                 isAdmin={isAdmin}
+                isAreaLeader={Boolean(leaderArea)}
                 onSelectPlan={(planId) => {
                   setActivePlanId(planId);
                   setSelectedDayNumber(1);
@@ -1232,6 +1247,40 @@ export default function App() {
                 onTogglePublished={isAdmin ? handleTogglePublished : undefined}
                 onDeletePlan={isAdmin ? handleDeleteGroupDevotional : undefined}
                 onCreateNew={isAdmin ? () => setActiveTab('create') : undefined}
+              />
+            )}
+
+            {safeTab === 'area-selection' && leaderArea && (
+              <PlanLibrary
+                plans={availablePlans}
+                activePlanId={leaderArea.assignedDevotionalId || null}
+                isAdmin={false}
+                isAreaLeader
+                isAreaSelectionPage
+                assignedPlanId={leaderArea.assignedDevotionalId || ''}
+                onSelectPlan={(planId) => {
+                  setActivePlanId(planId);
+                  setSelectedDayNumber(1);
+                  setActiveTab('reader');
+                }}
+                onAssignToArea={async (devotionalId) => {
+                  const selectedPlan = groupDevotionals.find((plan) => plan.id === devotionalId);
+                  if (!selectedPlan) {
+                    showToast('Ese devocional ya no está disponible. Actualiza la lista.');
+                    throw new Error('Devotional is no longer available.');
+                  }
+                  try {
+                    await saveChurchAreaDevotional(leaderArea.id, devotionalId);
+                    setLeaderArea({ ...leaderArea, assignedDevotionalId: devotionalId });
+                    setActivePlanId(devotionalId);
+                    setSelectedDayNumber(1);
+                    showToast('Devocional elegido para tu equipo. También aparece en Mi lectura.');
+                  } catch (error) {
+                    console.error('Could not assign devotional to area:', error);
+                    showToast('No se pudo asignar el devocional. Revisa tu conexión y vuelve a intentar.');
+                    throw error;
+                  }
+                }}
               />
             )}
 
@@ -1289,17 +1338,6 @@ export default function App() {
                 onCreateArea={handleCreateChurchArea}
                 onAssignAreaLeader={handleAssignAreaLeader}
                 onAssignMemberArea={handleAssignMemberArea}
-                isAreaLeader={Boolean(leaderArea)}
-                leaderArea={leaderArea}
-                publishedPlans={groupDevotionals.map((plan) =>
-                  mergeGroupDevotionalWithProgress(plan, memberProgressMap[plan.id], memberPrivateReflectionsMap[plan.id])
-                )}
-                onAssignAreaDevotional={async (devotionalId) => {
-                  if (!leaderArea) return;
-                  await saveChurchAreaDevotional(leaderArea.id, devotionalId);
-                  setLeaderArea({ ...leaderArea, assignedDevotionalId: devotionalId });
-                  showToast('Devocional asignado a tu área.');
-                }}
               />
             )}
 

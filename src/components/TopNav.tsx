@@ -23,7 +23,8 @@ const ADMIN_NAV_ITEMS: Array<{ id: AppTab; label: string; mobileLabel: string }>
 ];
 
 const AREA_LEADER_NAV_ITEMS: Array<{ id: AppTab; label: string; mobileLabel: string }> = [
-  { id: 'library', label: 'Devocional del área', mobileLabel: 'Devocional' },
+  { id: 'library', label: 'Devocional del área', mobileLabel: 'Mi equipo' },
+  { id: 'area-selection', label: 'Elegir devocional', mobileLabel: 'Elegir' },
   { id: 'reader', label: 'Mi lectura', mobileLabel: 'Lectura' },
   { id: 'members', label: 'Seguimiento', mobileLabel: 'Seguimiento' },
   { id: 'settings', label: 'Configuración', mobileLabel: 'Ajustes' },

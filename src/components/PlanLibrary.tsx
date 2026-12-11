@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertTriangle, ArrowRight, Eye, EyeOff, Plus, Search, Trash2, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Check, Eye, EyeOff, Plus, Search, Trash2, UsersRound, X } from 'lucide-react';
 import type { DevotionalPlan, PlanFocus } from '../types/devotional';
 import { calculatePlanProgress, getFocusLabel } from '../utils/planLogic';
 
@@ -7,6 +7,10 @@ interface PlanLibraryProps {
   plans: DevotionalPlan[];
   activePlanId: string | null;
   isAdmin: boolean;
+  isAreaLeader?: boolean;
+  isAreaSelectionPage?: boolean;
+  assignedPlanId?: string;
+  onAssignToArea?: (planId: string) => Promise<void>;
   onSelectPlan: (planId: string) => void;
   onTogglePublished?: (plan: DevotionalPlan) => Promise<void>;
   onDeletePlan?: (planId: string) => void;
@@ -17,6 +21,10 @@ export function PlanLibrary({
   plans,
   activePlanId,
   isAdmin,
+  isAreaLeader = false,
+  isAreaSelectionPage = false,
+  assignedPlanId = '',
+  onAssignToArea,
   onSelectPlan,
   onTogglePublished,
   onDeletePlan,
@@ -25,6 +33,7 @@ export function PlanLibrary({
   const [search, setSearch] = useState('');
   const [focusFilter, setFocusFilter] = useState<'all' | PlanFocus>('all');
   const [planToDelete, setPlanToDelete] = useState<DevotionalPlan | null>(null);
+  const [assigningPlanId, setAssigningPlanId] = useState<string | null>(null);
 
   const filtered = plans.filter((p) => {
     const matchesFocus = focusFilter === 'all' || p.focus === focusFilter;
@@ -42,12 +51,20 @@ export function PlanLibrary({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#E6E0D6] pb-6">
         <div className="space-y-1.5">
           <h1 className="font-editorial text-3xl sm:text-4xl font-medium text-[#1C1917]">
-            Devocionales del grupo
+            {isAreaSelectionPage
+              ? 'Devocionales disponibles'
+              : isAreaLeader
+                ? 'Devocional del área'
+                : 'Devocionales del grupo'}
           </h1>
           <p className="text-sm text-[#57534E]">
             {isAdmin
               ? 'Administra los devocionales semanales de tu iglesia, edita cada día y decide cuáles están visibles para tu grupo.'
-              : 'Lee los devocionales semanales asignados a tu grupo y registra tu avance personal de forma privada.'}
+              : isAreaSelectionPage
+                ? 'Revisa los devocionales creados por el administrador y elige uno para que tu equipo lo realice esta semana. La asignación también será tu lectura.'
+                : isAreaLeader
+                  ? 'Lee el devocional elegido para tu equipo. Tu propio avance también queda registrado en Mi lectura.'
+                  : 'Lee los devocionales semanales asignados a tu grupo y registra tu avance personal de forma privada.'}
           </p>
         </div>
 
@@ -113,14 +130,22 @@ export function PlanLibrary({
             {plans.length === 0
               ? isAdmin
                 ? 'Aún no has creado devocionales para tu grupo'
-                : 'Aún no hay devocionales publicados para tu grupo'
+                : isAreaSelectionPage
+                  ? 'El administrador todavía no ha creado devocionales disponibles'
+                  : isAreaLeader
+                    ? 'Tu equipo todavía no tiene un devocional asignado'
+                    : 'Aún no hay devocionales publicados para tu grupo'
               : 'No hay devocionales que coincidan con tu búsqueda'}
           </h2>
           <p className="text-sm text-[#57534E] max-w-md mx-auto">
             {plans.length === 0
               ? isAdmin
                 ? 'Genera tu primer devocional semanal de 7 días y publícalo para que tu grupo pueda leerlo y cumplirlo.'
-                : 'Cuando el administrador publique el devocional de la semana, aparecerá aquí para ti.'
+                : isAreaSelectionPage
+                  ? 'Cuando estén listos aparecerán aquí, incluidos los borradores, para que puedas escoger uno para tu área.'
+                  : isAreaLeader
+                    ? 'Abre “Elegir devocional” para revisar los borradores del administrador y asignar uno a tu equipo.'
+                    : 'Cuando el administrador publique el devocional de la semana, aparecerá aquí para ti.'
               : 'Prueba limpiando el filtro de búsqueda.'}
           </p>
           {isAdmin && onCreateNew && (
@@ -164,6 +189,22 @@ export function PlanLibrary({
                       >
                         {plan.published ? 'Publicado' : 'Borrador'}
                       </span>
+                    ) : isAreaSelectionPage ? (
+                      <span
+                        className={`font-semibold ${
+                          plan.id === assignedPlanId
+                            ? 'text-[#234232]'
+                            : plan.published
+                              ? 'text-[#57534E]'
+                              : 'text-[#8C6D1F]'
+                        }`}
+                      >
+                        {plan.id === assignedPlanId
+                          ? 'Elegido para tu equipo'
+                          : plan.published
+                            ? 'Publicado por administración'
+                            : 'Borrador disponible'}
+                      </span>
                     ) : (
                       isCurrent && <span className="text-[#234232] font-semibold">En lectura</span>
                     )}
@@ -186,7 +227,7 @@ export function PlanLibrary({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => onSelectPlan(plan.id)}
@@ -196,40 +237,74 @@ export function PlanLibrary({
                       <ArrowRight className="w-4 h-4" aria-hidden="true" />
                     </button>
 
-                    {isAdmin && (
-                      <div className="flex items-center gap-2">
-                        {onTogglePublished && (
-                          <button
-                            type="button"
-                            onClick={() => void onTogglePublished(plan)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-[#D8D0C3] rounded-lg text-[#1C1917] hover:bg-[#FAF8F4] transition-colors whitespace-nowrap"
-                          >
-                            {plan.published ? (
-                              <>
-                                <EyeOff className="w-3.5 h-3.5 text-[#6B655E]" aria-hidden="true" />
-                                <span>Pasar a borrador</span>
-                              </>
-                            ) : (
-                              <>
-                                <Eye className="w-3.5 h-3.5 text-[#234232]" aria-hidden="true" />
-                                <span>Publicar al grupo</span>
-                              </>
-                            )}
-                          </button>
-                        )}
-                        {onDeletePlan && (
-                          <button
-                            type="button"
-                            onClick={() => setPlanToDelete(plan)}
-                            aria-label={`Eliminar devocional ${plan.title}`}
-                            title="Eliminar devocional (Solo administrador)"
-                            className="p-2 text-[#57534E] hover:text-[#8C2D19] rounded-lg hover:bg-[#FDF3F0] transition-colors"
-                          >
-                            <Trash2 className="w-4 h-4" aria-hidden="true" />
-                          </button>
-                        )}
-                      </div>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {isAreaSelectionPage && isAreaLeader && onAssignToArea && (
+                        <button
+                          type="button"
+                          disabled={plan.id === assignedPlanId || assigningPlanId !== null}
+                          onClick={async () => {
+                            setAssigningPlanId(plan.id);
+                            try {
+                              await onAssignToArea(plan.id);
+                            } catch {
+                              // The parent displays the save error.
+                            } finally {
+                              setAssigningPlanId(null);
+                            }
+                          }}
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[38px] text-xs font-medium border border-[#234232] rounded-lg text-[#234232] hover:bg-[#ECF2ED] disabled:opacity-60 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                        >
+                          {plan.id === assignedPlanId ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Elegido para tu equipo</span>
+                            </>
+                          ) : assigningPlanId === plan.id ? (
+                            <span>Asignando…</span>
+                          ) : (
+                            <>
+                              <UsersRound className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Elegir para mi equipo</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+
+                      {isAdmin && (
+                        <div className="flex items-center gap-2">
+                          {onTogglePublished && (
+                            <button
+                              type="button"
+                              onClick={() => void onTogglePublished(plan)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-[#D8D0C3] rounded-lg text-[#1C1917] hover:bg-[#FAF8F4] transition-colors whitespace-nowrap"
+                            >
+                              {plan.published ? (
+                                <>
+                                  <EyeOff className="w-3.5 h-3.5 text-[#6B655E]" aria-hidden="true" />
+                                  <span>Pasar a borrador</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Eye className="w-3.5 h-3.5 text-[#234232]" aria-hidden="true" />
+                                  <span>Publicar al grupo</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                          {onDeletePlan && (
+                            <button
+                              type="button"
+                              onClick={() => setPlanToDelete(plan)}
+                              aria-label={`Eliminar devocional ${plan.title}`}
+                              title="Eliminar devocional (Solo administrador)"
+                              className="p-2 text-[#57534E] hover:text-[#8C2D19] rounded-lg hover:bg-[#FDF3F0] transition-colors"
+                            >
+                              <Trash2 className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>

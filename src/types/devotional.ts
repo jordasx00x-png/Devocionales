@@ -169,6 +169,7 @@ export interface GeneratePlanInput {
 export type AppTab =
   | 'create'
   | 'library'
+  | 'area-selection'
   | 'reader'
   | 'members'
   | 'settings'

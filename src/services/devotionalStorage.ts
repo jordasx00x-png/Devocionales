@@ -171,6 +171,20 @@ export function savePersistedGroupDevotionals(items: GroupDevotional[]): void {
   }
 }
 
+export function replacePersistedGroupDevotionals(items: GroupDevotional[]): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const deletedIds = getDeletedPlanIds();
+    for (const item of items) {
+      if (item?.id) deletedIds.delete(item.id);
+    }
+    localStorage.setItem(LOCAL_DELETED_PLAN_IDS_KEY, JSON.stringify(Array.from(deletedIds)));
+    localStorage.setItem(LOCAL_PERSISTED_GROUP_KEY, JSON.stringify(items));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export function loadLocalDemoGroupDevotionals(): GroupDevotional[] {
   return loadPersistedGroupDevotionals();
 }
@@ -495,20 +509,16 @@ function hydrateGroupDevotional(id: string, data: Record<string, unknown>): Grou
 
 export async function fetchGroupDevotionals(
   isAdmin: boolean,
-  adminUser?: User | null,
   isAreaLeader = false,
   assignedPlanId = ''
 ): Promise<GroupDevotional[]> {
   const path = 'groupDevotionals';
-  const deletedIds = getDeletedPlanIds();
   try {
     const q = isAdmin || isAreaLeader
       ? query(collection(db, path), limit(50))
       : query(collection(db, path), where('published', '==', true), limit(50));
-    const snap = await (isAreaLeader ? getDocsFromServer(q) : getDocs(q));
-    const rows = snap.docs
-      .filter((d) => !isAdmin || !deletedIds.has(d.id))
-      .map((d) => {
+    const snap = await getDocsFromServer(q);
+    const rows = snap.docs.map((d) => {
         const data = d.data() as Record<string, unknown>;
         return {
           updatedMs: toMillis(data.updatedAt) || toMillis(data.createdAt),
@@ -518,53 +528,14 @@ export async function fetchGroupDevotionals(
     rows.sort((a, b) => b.updatedMs - a.updatedMs);
     const firestorePlans = rows.map((r) => r.item);
     if (assignedPlanId && !firestorePlans.some((plan) => plan.id === assignedPlanId)) {
-      const assignedSnap = await (isAreaLeader ? getDocFromServer(doc(db, path, sanitizeId(assignedPlanId, 'plan'))) : getDoc(doc(db, path, sanitizeId(assignedPlanId, 'plan'))));
+      const assignedSnap = await getDocFromServer(doc(db, path, sanitizeId(assignedPlanId, 'plan')));
       if (assignedSnap.exists()) {
         firestorePlans.push(hydrateGroupDevotional(assignedSnap.id, assignedSnap.data() as Record<string, unknown>));
       }
     }
 
-    if (firestorePlans.length > 0) {
-      if (!isAdmin) {
-        savePersistedGroupDevotionals(firestorePlans);
-        return firestorePlans;
-      }
-      savePersistedGroupDevotionals(firestorePlans);
-      // Merge with any locally created plans that haven't been deleted
-      const cached = loadPersistedGroupDevotionals();
-      const planMap = new Map<string, GroupDevotional>();
-      for (const p of firestorePlans) {
-        if (!deletedIds.has(p.id)) planMap.set(p.id, p);
-      }
-      for (const p of cached) {
-        if (!planMap.has(p.id) && !deletedIds.has(p.id)) {
-          // If admin is active, background auto-sync local plan up to Firestore
-          if (isAdmin && adminUser) {
-            void saveGroupDevotional(adminUser, p, p.published).catch((err) =>
-              console.warn('Auto-sync local plan to cloud failed:', err)
-            );
-          }
-          planMap.set(p.id, p);
-        }
-      }
-      return Array.from(planMap.values());
-    }
-
-    // If Firestore has 0 documents (e.g. initial setup)
-    const cached = loadPersistedGroupDevotionals();
-    if (cached.length > 0 && isAdmin) {
-      // If admin is logged in and Firestore is empty, auto-seed to Firestore
-      if (isAdmin && adminUser) {
-        for (const plan of cached) {
-          void saveGroupDevotional(adminUser, plan, plan.published).catch((err) =>
-            console.warn('Auto-seed plan to cloud failed:', err)
-          );
-        }
-      }
-      return cached;
-    }
-
-    return [];
+    replacePersistedGroupDevotionals(firestorePlans);
+    return firestorePlans;
   } catch (error) {
     console.error('Firestore fetchGroupDevotionals failed:', error);
     throw error;
@@ -574,6 +545,7 @@ export async function fetchGroupDevotionals(
 export function subscribeGroupDevotionals(
   isAdmin: boolean,
   isAreaLeader: boolean,
+  assignedPlanId: string,
   onUpdate: (items: GroupDevotional[]) => void,
   onError: (error: Error) => void
 ): () => void {
@@ -582,29 +554,67 @@ export function subscribeGroupDevotionals(
     ? query(collection(db, path), limit(50))
     : query(collection(db, path), where('published', '==', true), limit(50));
 
-  return onSnapshot(
+  let collectionItems: GroupDevotional[] = [];
+  let assignedItem: GroupDevotional | null = null;
+  let collectionReady = false;
+  let assignedReady = isAdmin || isAreaLeader || !assignedPlanId;
+
+  const publishCurrentList = () => {
+    if (!collectionReady || !assignedReady) return;
+    const planMap = new Map<string, GroupDevotional>();
+    for (const plan of collectionItems) planMap.set(plan.id, plan);
+    if (assignedItem) planMap.set(assignedItem.id, assignedItem);
+    const items = Array.from(planMap.values()).sort((a, b) => {
+      const aTime = Date.parse(a.updatedAtIso || a.createdAtIso || '') || 0;
+      const bTime = Date.parse(b.updatedAtIso || b.createdAtIso || '') || 0;
+      return bTime - aTime;
+    });
+    replacePersistedGroupDevotionals(items);
+    onUpdate(items);
+  };
+
+  const unsubscribeCollection = onSnapshot(
     q,
     (snap) => {
-      // An empty offline cache must not replace the last known local list.
-      if ((isAreaLeader && snap.metadata.fromCache) || (snap.metadata.fromCache && snap.empty)) return;
-      const deletedIds = getDeletedPlanIds();
-      const rows = snap.docs
-        .filter((d) => !deletedIds.has(d.id))
-        .map((d) => {
-          const data = d.data() as Record<string, unknown>;
-          return {
-            updatedMs: toMillis(data.updatedAt) || toMillis(data.createdAt),
-            item: hydrateGroupDevotional(d.id, data),
-          };
-        });
-      rows.sort((a, b) => b.updatedMs - a.updatedMs);
-      onUpdate(rows.map((row) => row.item));
+      if (snap.metadata.fromCache) return;
+      collectionItems = snap.docs.map((d) =>
+        hydrateGroupDevotional(d.id, d.data() as Record<string, unknown>)
+      );
+      collectionReady = true;
+      publishCurrentList();
     },
     (error) => {
       console.error('Live Firestore group devotional subscription failed:', error);
       onError(error);
     }
   );
+
+  let unsubscribeAssigned = () => {};
+  if (!isAdmin && !isAreaLeader && assignedPlanId) {
+    const safePlanId = sanitizeId(assignedPlanId, 'plan');
+    unsubscribeAssigned = onSnapshot(
+      doc(db, path, safePlanId),
+      (snap) => {
+        if (snap.metadata.fromCache) return;
+        assignedItem = snap.exists()
+          ? hydrateGroupDevotional(snap.id, snap.data() as Record<string, unknown>)
+          : null;
+        assignedReady = true;
+        publishCurrentList();
+      },
+      (error) => {
+        console.error('Live Firestore assigned devotional subscription failed:', error);
+        assignedReady = true;
+        publishCurrentList();
+        onError(error);
+      }
+    );
+  }
+
+  return () => {
+    unsubscribeCollection();
+    unsubscribeAssigned();
+  };
 }
 
 export async function saveGroupDevotional(
@@ -659,10 +669,10 @@ export async function saveGroupDevotional(
 
 export async function deleteGroupDevotional(planId: string): Promise<void> {
   const safeId = sanitizeId(planId, 'plan');
-  recordPlanIdAsDeleted(safeId);
   const path = `groupDevotionals/${safeId}`;
   try {
     await deleteDoc(doc(db, 'groupDevotionals', safeId));
+    recordPlanIdAsDeleted(safeId);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
