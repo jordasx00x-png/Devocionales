@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { BriefcaseBusiness, Eye, Plus, Save, Shield, Trash2, UserPlus, UsersRound, X } from 'lucide-react';
 import type { AdminPreviewRole, ChurchArea, GroupDevotional, GroupMemberRecord, PastorRecord } from '../types/devotional';
 import { isAreaDevotionalExpired } from '../utils/planLogic';
+import { InstallAppCard } from './InstallAppCard';
 
 interface SettingsViewProps {
   isAdmin: boolean;
@@ -125,6 +126,8 @@ export function SettingsView({
           </button>
         </form>
       </section>
+
+      <InstallAppCard />
 
       {isAdmin && onSelectPreviewRole && (
         <section className="bg-white border border-[#E6E0D6] rounded-xl p-5 sm:p-6 space-y-4">
