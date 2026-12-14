@@ -331,6 +331,17 @@
           "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$",
           "description": "Monday YYYY-MM-DD calendar key for the active weekly devotional assignment."
         },
+        "nextDevotionalId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Optional devotional ID pre-scheduled by the area leader for the upcoming Monday."
+        },
+        "nextWeekStart": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$",
+          "description": "Monday YYYY-MM-DD calendar key for the pre-scheduled next-week devotional."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

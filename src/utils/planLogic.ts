@@ -13,6 +13,8 @@ import type {
   MemberPrivateReflections,
   PlanFocus,
   ReminderConfig,
+  RoleNotificationAudience,
+  RoleWeeklyNotification,
   SharedPlan,
 } from '../types/devotional';
 
@@ -848,6 +850,17 @@ export function getWeekMondayDateKey(date: Date = new Date()): string {
   return formatLocalDateKey(monday);
 }
 
+export function getNextMondayDateKey(date: Date = new Date()): string {
+  const jsDay = date.getDay();
+  const daysUntilMonday = jsDay === 0 ? 1 : 8 - jsDay;
+  const nextMonday = new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate() + daysUntilMonday
+  );
+  return formatLocalDateKey(nextMonday);
+}
+
 /**
  * Returns the Monday YYYY-MM-DD key for a devotional assignment made at `date`.
  * Assignments made Mon–Sat apply to the current Mon–Sat week.
@@ -900,13 +913,105 @@ export function getGroupDevotionalWeekStatus(
   return 'active';
 }
 
-export function isAreaDevotionalExpired(
-  area: Pick<ChurchArea, 'assignedDevotionalId' | 'assignedWeekStart' | 'updatedAtIso' | 'createdAtIso'> | null | undefined,
+export function resolveEffectiveAreaAssignment(
+  area: ChurchArea | null | undefined,
+  now: Date = new Date()
+): {
+  assignedDevotionalId: string;
+  assignedWeekStart: string;
+  nextDevotionalId: string;
+  nextWeekStart: string;
+  promoted: boolean;
+} {
+  if (!area) {
+    return {
+      assignedDevotionalId: '',
+      assignedWeekStart: '',
+      nextDevotionalId: '',
+      nextWeekStart: '',
+      promoted: false,
+    };
+  }
+  const nextId = typeof area.nextDevotionalId === 'string' ? area.nextDevotionalId.trim() : '';
+  const nextWeek = typeof area.nextWeekStart === 'string' ? area.nextWeekStart.trim() : '';
+  const currentWeekMonday = getWeekMondayDateKey(now);
+  if (nextId && /^\d{4}-\d{2}-\d{2}$/.test(nextWeek) && nextWeek <= currentWeekMonday) {
+    return {
+      assignedDevotionalId: nextId,
+      assignedWeekStart: nextWeek,
+      nextDevotionalId: '',
+      nextWeekStart: '',
+      promoted: true,
+    };
+  }
+  return {
+    assignedDevotionalId: area.assignedDevotionalId || '',
+    assignedWeekStart: getEffectiveAreaAssignedWeekStart(area),
+    nextDevotionalId: nextId,
+    nextWeekStart: /^\d{4}-\d{2}-\d{2}$/.test(nextWeek) ? nextWeek : '',
+    promoted: false,
+  };
+}
+
+export function resolveEffectiveChurchArea<T extends ChurchArea | null | undefined>(
+  area: T,
+  now: Date = new Date()
+): T {
+  if (!area) return area;
+  const resolved = resolveEffectiveAreaAssignment(area, now);
+  if (
+    !resolved.promoted &&
+    resolved.assignedWeekStart === (area.assignedWeekStart || '') &&
+    resolved.nextDevotionalId === (area.nextDevotionalId || '') &&
+    resolved.nextWeekStart === (area.nextWeekStart || '')
+  ) {
+    return area;
+  }
+  return {
+    ...area,
+    assignedDevotionalId: resolved.assignedDevotionalId,
+    assignedWeekStart: resolved.assignedWeekStart,
+    nextDevotionalId: resolved.nextDevotionalId,
+    nextWeekStart: resolved.nextWeekStart,
+  } as T;
+}
+
+export function shouldAssignForNextWeek(
+  area: ChurchArea | null | undefined,
   now: Date = new Date()
 ): boolean {
-  if (!area || !area.assignedDevotionalId) return false;
-  const weekStart = getEffectiveAreaAssignedWeekStart(area);
-  return getGroupDevotionalWeekStatus(weekStart, now) === 'expired';
+  if (!area) return false;
+  const jsDay = now.getDay();
+  if (jsDay !== 5 && jsDay !== 6) return false;
+  const resolved = resolveEffectiveAreaAssignment(area, now);
+  if (!resolved.assignedDevotionalId) return false;
+  return getGroupDevotionalWeekStatus(resolved.assignedWeekStart, now) === 'active';
+}
+
+export function hasAreaNextWeekDevotional(
+  area: ChurchArea | null | undefined,
+  now: Date = new Date()
+): boolean {
+  if (!area) return false;
+  const upcomingMonday = getNextMondayDateKey(now);
+  const resolved = resolveEffectiveAreaAssignment(area, now);
+  if (resolved.nextDevotionalId && resolved.nextWeekStart === upcomingMonday) {
+    return true;
+  }
+  if (resolved.assignedDevotionalId && resolved.assignedWeekStart === upcomingMonday) {
+    return true;
+  }
+  return false;
+}
+
+export function isAreaDevotionalExpired(
+  area: ChurchArea | null | undefined,
+  now: Date = new Date()
+): boolean {
+  if (!area) return false;
+  const resolved = resolveEffectiveAreaAssignment(area, now);
+  if (!resolved.assignedDevotionalId) return false;
+  return getGroupDevotionalWeekStatus(resolved.assignedWeekStart, now) === 'expired';
 }
 
 export interface DevotionalLockOptions {
@@ -1029,4 +1134,284 @@ export function createBlankPastorTemplatePlan(
     isLocalOnly: true,
   };
 }
+
+export interface RoleWeeklyNotificationInput {
+  role: RoleNotificationAudience;
+  now?: Date;
+  groupDevotionals?: GroupDevotional[];
+  area?: ChurchArea | null;
+  activePlan?: DevotionalPlan | null;
+}
+
+export function getRoleWeeklyNotifications(
+  input: RoleWeeklyNotificationInput
+): RoleWeeklyNotification[] {
+  const now = input.now ?? new Date();
+  const jsDay = now.getDay(); // 0=Dom, 1=Lun, 2=Mar, 3=Mié, 4=Jue, 5=Vie, 6=Sáb
+  const weekMondayKey = getWeekMondayDateKey(now);
+  const dateKey = formatLocalDateKey(now);
+  const notifications: RoleWeeklyNotification[] = [];
+
+  if (input.role === 'admin' || input.role === 'pastor') {
+    const [year, month, day] = weekMondayKey.split('-').map(Number);
+    const thursdayStartMs = new Date(year, month - 1, day + 3, 0, 0, 0, 0).getTime();
+    const hasNewDevotionalSinceThursday = (input.groupDevotionals || []).some((item) => {
+      const iso = item.createdAtIso || item.updatedAtIso;
+      if (!iso) return false;
+      const ms = Date.parse(iso);
+      return Number.isFinite(ms) && ms >= thursdayStartMs;
+    });
+
+    const isEndOfWeekWindow = jsDay === 4 || jsDay === 5 || jsDay === 6 || jsDay === 0;
+    if (isEndOfWeekWindow && !hasNewDevotionalSinceThursday) {
+      const ctaLabel = input.role === 'admin' ? 'Crear devocional' : 'Abrir plantilla de 6 días';
+      if (jsDay === 4) {
+        notifications.push({
+          id: `role_create_${input.role}_${weekMondayKey}_${dateKey}`,
+          audience: input.role,
+          type: 'create_devotional',
+          title: 'Faltan 2 días para que termine el devocional',
+          body: 'Este sábado concluye el devocional semanal. Crea otro u otros devocionales nuevos para la próxima semana.',
+          ctaLabel,
+          targetTab: 'create',
+          urgency: 'action',
+          weekMondayKey,
+          scheduledLabel: '2 días antes de finalizar (Jueves)',
+        });
+      } else if (jsDay === 5) {
+        notifications.push({
+          id: `role_create_${input.role}_${weekMondayKey}_${dateKey}`,
+          audience: input.role,
+          type: 'create_devotional',
+          title: 'Falta 1 día para que termine el devocional',
+          body: 'Mañana concluye el devocional de esta semana y aún no registras uno nuevo. Crea otro u otros para la siguiente semana.',
+          ctaLabel,
+          targetTab: 'create',
+          urgency: 'action',
+          weekMondayKey,
+          scheduledLabel: 'Recordatorio pendiente (Viernes)',
+        });
+      } else if (jsDay === 6) {
+        notifications.push({
+          id: `role_create_${input.role}_${weekMondayKey}_${dateKey}`,
+          audience: input.role,
+          type: 'create_devotional',
+          title: 'Hoy termina el devocional de la semana',
+          body: 'Hoy es el Día 6. Crea otro u otros devocionales nuevos para que los encargados puedan elegirlos.',
+          ctaLabel,
+          targetTab: 'create',
+          urgency: 'action',
+          weekMondayKey,
+          scheduledLabel: 'Cierre semanal (Sábado)',
+        });
+      } else {
+        notifications.push({
+          id: `role_create_${input.role}_${weekMondayKey}_${dateKey}`,
+          audience: input.role,
+          type: 'create_devotional',
+          title: 'Mañana lunes inicia una nueva semana',
+          body: 'Aún no hay devocionales nuevos creados desde el jueves. Crea uno o varios para las áreas.',
+          ctaLabel,
+          targetTab: 'create',
+          urgency: 'action',
+          weekMondayKey,
+          scheduledLabel: 'Previo al lunes (Domingo)',
+        });
+      }
+    }
+    return notifications;
+  }
+
+  if (input.role === 'leader') {
+    const resolvedArea = resolveEffectiveChurchArea(input.area, now);
+    const areaName = resolvedArea?.name || 'tu área';
+    const nextWeekReady = hasAreaNextWeekDevotional(resolvedArea, now);
+    const currentWeekExpired =
+      !resolvedArea?.assignedDevotionalId || isAreaDevotionalExpired(resolvedArea, now);
+
+    if (!nextWeekReady && (jsDay === 5 || jsDay === 6 || jsDay === 0)) {
+      if (jsDay === 5) {
+        notifications.push({
+          id: `role_leader_assign_${resolvedArea?.id || 'area'}_${weekMondayKey}_${dateKey}`,
+          audience: 'leader',
+          type: 'assign_next_week',
+          title: 'Falta 1 día: agrega un devocional para la siguiente semana',
+          body: `Mañana termina el devocional actual de ${areaName}. Agrega un devocional nuevo para que tu equipo inicie el lunes.`,
+          ctaLabel: 'Elegir devocional',
+          targetTab: 'area-selection',
+          urgency: 'action',
+          weekMondayKey,
+          scheduledLabel: '1 día antes de finalizar (Viernes)',
+        });
+      } else if (jsDay === 6) {
+        notifications.push({
+          id: `role_leader_assign_${resolvedArea?.id || 'area'}_${weekMondayKey}_${dateKey}`,
+          audience: 'leader',
+          type: 'assign_next_week',
+          title: `Hoy concluye el devocional de ${areaName}`,
+          body: 'Agrega un devocional nuevo para la siguiente semana para que tu grupo arranque el lunes.',
+          ctaLabel: 'Elegir devocional',
+          targetTab: 'area-selection',
+          urgency: 'action',
+          weekMondayKey,
+          scheduledLabel: 'Cierre semanal (Sábado)',
+        });
+      } else {
+        notifications.push({
+          id: `role_leader_assign_${resolvedArea?.id || 'area'}_${weekMondayKey}_${dateKey}`,
+          audience: 'leader',
+          type: 'assign_next_week',
+          title: 'Mañana lunes inicia la nueva semana',
+          body: `${areaName} aún no tiene un devocional elegido para la siguiente semana. Agrégalo hoy para iniciar el lunes.`,
+          ctaLabel: 'Elegir devocional',
+          targetTab: 'area-selection',
+          urgency: 'action',
+          weekMondayKey,
+          scheduledLabel: '1 día antes del lunes (Domingo)',
+        });
+      }
+    } else if (jsDay === 1 && currentWeekExpired) {
+      notifications.push({
+        id: `role_leader_monday_missing_${resolvedArea?.id || 'area'}_${weekMondayKey}`,
+        audience: 'leader',
+        type: 'assign_next_week',
+        title: `${areaName} necesita un devocional para esta semana`,
+        body: 'Hoy es lunes y tu área aún no tiene devocional activo. Elige uno ahora para que tus miembros inicien el Día 1.',
+        ctaLabel: 'Elegir devocional',
+        targetTab: 'area-selection',
+        urgency: 'action',
+        weekMondayKey,
+        scheduledLabel: 'Inicio de semana (Lunes)',
+      });
+    }
+
+    if (jsDay === 1 && !currentWeekExpired && input.activePlan) {
+      const day1 = input.activePlan.days.find((d) => d.dayNumber === 1) || input.activePlan.days[0];
+      if (day1 && !day1.completed) {
+        notifications.push({
+          id: `role_leader_start_${input.activePlan.id}_${weekMondayKey}`,
+          audience: 'leader',
+          type: 'start_monday',
+          title: '¡Feliz lunes! Inicia el Día 1 con tu equipo',
+          body: `Ya está disponible «${input.activePlan.title}» (${day1.passageRef}). Comienza hoy tu lectura de la semana.`,
+          ctaLabel: 'Iniciar Día 1',
+          targetTab: 'reader',
+          targetPlanId: input.activePlan.id,
+          targetDayNumber: 1,
+          urgency: 'info',
+          weekMondayKey,
+          scheduledLabel: 'Inicio de semana (Lunes)',
+        });
+      }
+    }
+    return notifications;
+  }
+
+  // Member role: notify on Monday to start their weekly devotional
+  if (jsDay === 1) {
+    const resolvedArea = resolveEffectiveChurchArea(input.area, now);
+    const activeWeekStatus = resolvedArea?.assignedDevotionalId
+      ? getGroupDevotionalWeekStatus(resolvedArea.assignedWeekStart, now)
+      : input.activePlan
+        ? 'active'
+        : 'expired';
+
+    if (input.activePlan && activeWeekStatus === 'active') {
+      const day1 = input.activePlan.days.find((d) => d.dayNumber === 1) || input.activePlan.days[0];
+      if (day1 && !day1.completed) {
+        notifications.push({
+          id: `role_member_monday_${input.activePlan.id}_${weekMondayKey}`,
+          audience: 'member',
+          type: 'start_monday',
+          title: '¡Feliz lunes! Inicia tu devocional de la semana',
+          body: `Hoy comienza el Día 1 de «${input.activePlan.title}» (${day1.passageRef}). Dedica unos minutos a tu lectura.`,
+          ctaLabel: 'Iniciar Día 1',
+          targetTab: 'reader',
+          targetPlanId: input.activePlan.id,
+          targetDayNumber: 1,
+          urgency: 'action',
+          weekMondayKey,
+          scheduledLabel: 'Inicio de semana (Lunes)',
+        });
+      }
+    } else {
+      notifications.push({
+        id: `role_member_monday_waiting_${weekMondayKey}`,
+        audience: 'member',
+        type: 'start_monday',
+        title: 'Hoy es lunes · Nuevo devocional semanal',
+        body: 'Inicia tu semana en oración. En cuanto tu encargado asigne el devocional de esta semana, podrás comenzar el Día 1 aquí.',
+        ctaLabel: 'Ver devocionales',
+        targetTab: 'library',
+        urgency: 'info',
+        weekMondayKey,
+        scheduledLabel: 'Inicio de semana (Lunes)',
+      });
+    }
+  }
+
+  return notifications;
+}
+
+export function buildPreviewRoleNotification(
+  audience: RoleNotificationAudience,
+  options: {
+    now?: Date;
+    area?: ChurchArea | null;
+    activePlan?: DevotionalPlan | null;
+  } = {}
+): RoleWeeklyNotification {
+  const now = options.now ?? new Date();
+  const weekMondayKey = getWeekMondayDateKey(now);
+  const areaName = options.area?.name || 'tu área';
+
+  if (audience === 'admin' || audience === 'pastor') {
+    return {
+      id: `preview_notif_${audience}_${Date.now()}`,
+      audience,
+      type: 'create_devotional',
+      title: 'Faltan 2 días para que termine el devocional',
+      body: 'Este sábado concluye el devocional semanal. Crea otro u otros devocionales nuevos para la próxima semana.',
+      ctaLabel: audience === 'admin' ? 'Crear devocional' : 'Abrir plantilla de 6 días',
+      targetTab: 'create',
+      urgency: 'action',
+      weekMondayKey,
+      scheduledLabel: '2 días antes de finalizar (Jueves)',
+    };
+  }
+
+  if (audience === 'leader') {
+    return {
+      id: `preview_notif_leader_${Date.now()}`,
+      audience: 'leader',
+      type: 'assign_next_week',
+      title: 'Falta 1 día: agrega un devocional para la siguiente semana',
+      body: `Mañana termina el devocional actual de ${areaName}. Agrega un devocional nuevo para que tu equipo inicie el lunes.`,
+      ctaLabel: 'Elegir devocional',
+      targetTab: 'area-selection',
+      urgency: 'action',
+      weekMondayKey,
+      scheduledLabel: '1 día antes de finalizar (Viernes)',
+    };
+  }
+
+  const day1 = options.activePlan?.days.find((d) => d.dayNumber === 1) || options.activePlan?.days[0];
+  return {
+    id: `preview_notif_member_${Date.now()}`,
+    audience: 'member',
+    type: 'start_monday',
+    title: '¡Feliz lunes! Inicia tu devocional de la semana',
+    body: options.activePlan && day1
+      ? `Hoy comienza el Día 1 de «${options.activePlan.title}» (${day1.passageRef}). Dedica unos minutos a tu lectura.`
+      : 'Hoy comienza el Día 1 de tu devocional semanal. Dedica unos minutos a tu lectura.',
+    ctaLabel: 'Iniciar Día 1',
+    targetTab: options.activePlan ? 'reader' : 'library',
+    targetPlanId: options.activePlan?.id,
+    targetDayNumber: 1,
+    urgency: 'action',
+    weekMondayKey,
+    scheduledLabel: 'Inicio de semana (Lunes)',
+  };
+}
+
 

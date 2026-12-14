@@ -25,6 +25,8 @@ import type {
   MemberPrivateReflections,
   PastorRecord,
   ReminderConfig,
+  RoleNotificationAudience,
+  RoleWeeklyNotification,
   UserRole,
 } from './types/devotional';
 import {
@@ -72,6 +74,7 @@ import {
 } from './services/devotionalStorage';
 import {
   buildGroupDevotionalPayload,
+  buildPreviewRoleNotification,
   createBlankPastorTemplatePlan,
   extractMemberProgressPayload,
   extractPlanHighlightedVerses,
@@ -80,13 +83,17 @@ import {
   getEffectiveAreaAssignedWeekStart,
   getFirstAccessibleDay,
   getGroupDevotionalWeekStatus,
+  getNextMondayDateKey,
   getNextPendingDay,
   getReminderMinuteKey,
+  getRoleWeeklyNotifications,
   isAdminEmail,
   isDevotionalDayLocked,
   mergeGroupDevotionalWithProgress,
   normalizeDayContent,
+  resolveEffectiveChurchArea,
   sanitizePlan,
+  shouldAssignForNextWeek,
   shouldTriggerReminder,
 } from './utils/planLogic';
 import {
@@ -108,6 +115,7 @@ import { PlanLibrary } from './components/PlanLibrary';
 import { GroupMembersView } from './components/GroupMembersView';
 import { HighlightedVersesView } from './components/HighlightedVersesView';
 import { RemindersCenter } from './components/RemindersCenter';
+import { RoleNotificationBanner } from './components/RoleNotificationBanner';
 import { SettingsView } from './components/SettingsView';
 import { clearQuizAnswers } from './components/ComprehensionQuiz';
 
@@ -185,11 +193,23 @@ export default function App() {
     body: string;
   } | null>(null);
   const [bannerToast, setBannerToast] = useState<string | null>(null);
+  const [clockTick, setClockTick] = useState<number>(() => Date.now());
+  const [dismissedRoleNotifIds, setDismissedRoleNotifIds] = useState<string[]>([]);
+  const [previewTestNotification, setPreviewTestNotification] =
+    useState<RoleWeeklyNotification | null>(null);
 
   const [previewRole, setPreviewRole] = useState<AdminPreviewRole | null>(null);
   const [previewAreaId, setPreviewAreaId] = useState<string>('');
   const [previewAreaOverrides, setPreviewAreaOverrides] = useState<
-    Record<string, { assignedDevotionalId: string; assignedWeekStart: string }>
+    Record<
+      string,
+      {
+        assignedDevotionalId: string;
+        assignedWeekStart: string;
+        nextDevotionalId?: string;
+        nextWeekStart?: string;
+      }
+    >
   >({});
   const [previewProgressMap, setPreviewProgressMap] = useState<Record<string, MemberPlanProgress>>({});
   const [previewPrivateReflectionsMap, setPreviewPrivateReflectionsMap] = useState<
@@ -201,6 +221,7 @@ export default function App() {
   const [previewDeletedIds, setPreviewDeletedIds] = useState<string[]>([]);
 
   const firedReminderKeysRef = useRef<Set<string>>(new Set());
+  const previewDispatchedNotifRef = useRef<Set<string>>(new Set());
   const progressSaveTimerRef = useRef<number | null>(null);
   const contentSaveTimerRef = useRef<number | null>(null);
 
@@ -218,13 +239,37 @@ export default function App() {
     }, 4500);
   }, []);
 
-  // Service worker registration for daily push reminders
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockTick(Date.now()), 60000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Service worker registration for daily push reminders & role alerts
   useEffect(() => {
     registerReminderServiceWorker();
     if ('serviceWorker' in navigator) {
       const handler = (event: MessageEvent) => {
-        if (event.data?.type === 'NOTIFICATION_CLICKED' && event.data.planId) {
-          setActivePlanId(event.data.planId);
+        if (event.data?.type !== 'NOTIFICATION_CLICKED') return;
+        const { planId, targetTab, dayNumber } = event.data as {
+          planId?: string | null;
+          targetTab?: AppTab | null;
+          dayNumber?: number | null;
+        };
+        if (planId && planId !== 'default') {
+          setActivePlanId(planId);
+        }
+        if (typeof dayNumber === 'number' && dayNumber >= 1 && dayNumber <= 6) {
+          setSelectedDayNumber(dayNumber);
+        }
+        if (
+          targetTab === 'create' ||
+          targetTab === 'library' ||
+          targetTab === 'area-selection' ||
+          targetTab === 'reader' ||
+          targetTab === 'reminders'
+        ) {
+          setActiveTab(targetTab);
+        } else if (planId) {
           setActiveTab('reader');
         }
       };
@@ -460,10 +505,13 @@ export default function App() {
     return unsubscribe;
   }, [demoRole, showToast]);
 
+  const currentClockDate = useMemo(() => new Date(clockTick), [clockTick]);
+
   // Keep group devotional content current across the admin, pastor, and member accounts.
   useEffect(() => {
     if (!authReady || !user || memberPaused || demoRole) return;
-    const assignedDevotionalId = (memberArea || leaderArea)?.assignedDevotionalId || '';
+    const rawArea = resolveEffectiveChurchArea(memberArea || leaderArea, currentClockDate);
+    const assignedDevotionalId = rawArea?.assignedDevotionalId || '';
     return subscribeGroupDevotionals(
       isAdmin || isPastor,
       Boolean(leaderArea),
@@ -475,7 +523,7 @@ export default function App() {
       },
       () => showToast('No se pudo mantener la sincronización en vivo con Firebase. Se conserva la última copia disponible.')
     );
-  }, [authReady, demoRole, isAdmin, isPastor, Boolean(leaderArea), memberPaused, showToast, user, memberArea?.assignedDevotionalId, leaderArea?.assignedDevotionalId]);
+  }, [authReady, currentClockDate, demoRole, isAdmin, isPastor, Boolean(leaderArea), memberPaused, showToast, user, memberArea, leaderArea]);
 
   useEffect(() => {
     if (!authReady || !user || isAdmin || isPastor || demoRole) return;
@@ -526,11 +574,13 @@ export default function App() {
   }, [isPreviewMode, groupDevotionals, previewDeletedIds, previewUpdatedDevotionals, previewExtraDevotionals]);
 
   const effectiveChurchAreas = useMemo(() => {
-    if (!isPreviewMode) return churchAreas;
-    return churchAreas.map((area) =>
-      previewAreaOverrides[area.id] ? { ...area, ...previewAreaOverrides[area.id] } : area
-    );
-  }, [isPreviewMode, churchAreas, previewAreaOverrides]);
+    const base = isPreviewMode
+      ? churchAreas.map((area) =>
+          previewAreaOverrides[area.id] ? { ...area, ...previewAreaOverrides[area.id] } : area
+        )
+      : churchAreas;
+    return base.map((area) => resolveEffectiveChurchArea(area, currentClockDate));
+  }, [isPreviewMode, churchAreas, previewAreaOverrides, currentClockDate]);
 
   const fallbackPreviewArea: ChurchArea = useMemo(() => {
     const firstPublishedId = effectiveGroupDevotionals.find((d) => d.published)?.id || '';
@@ -542,8 +592,8 @@ export default function App() {
       assignedWeekStart: '',
     };
     const override = previewAreaOverrides[base.id];
-    return override ? { ...base, ...override } : base;
-  }, [effectiveGroupDevotionals, previewAreaOverrides]);
+    return resolveEffectiveChurchArea(override ? { ...base, ...override } : base, currentClockDate);
+  }, [effectiveGroupDevotionals, previewAreaOverrides, currentClockDate]);
 
   const selectedPreviewArea = useMemo(() => {
     if (!isPreviewMode) return null;
@@ -555,16 +605,26 @@ export default function App() {
     );
   }, [isPreviewMode, previewRole, previewAreaId, effectiveChurchAreas, fallbackPreviewArea]);
 
-  const viewLeaderArea = isPreviewMode
-    ? previewRole === 'leader'
-      ? selectedPreviewArea
-      : null
-    : leaderArea;
-  const viewMemberArea = isPreviewMode
-    ? previewRole === 'member' || previewRole === 'leader'
-      ? selectedPreviewArea
-      : null
-    : memberArea;
+  const viewLeaderArea = useMemo(
+    () =>
+      resolveEffectiveChurchArea(
+        isPreviewMode ? (previewRole === 'leader' ? selectedPreviewArea : null) : leaderArea,
+        currentClockDate
+      ),
+    [isPreviewMode, previewRole, selectedPreviewArea, leaderArea, currentClockDate]
+  );
+  const viewMemberArea = useMemo(
+    () =>
+      resolveEffectiveChurchArea(
+        isPreviewMode
+          ? previewRole === 'member' || previewRole === 'leader'
+            ? selectedPreviewArea
+            : null
+          : memberArea,
+        currentClockDate
+      ),
+    [isPreviewMode, previewRole, selectedPreviewArea, memberArea, currentClockDate]
+  );
 
   const effectiveProgressMap = isPreviewMode ? previewProgressMap : memberProgressMap;
   const effectivePrivateReflectionsMap = isPreviewMode
@@ -687,6 +747,100 @@ export default function App() {
     const fromPlans = extractPlanHighlightedVerses(mergedPlans);
     return [...effectiveCustomVerses, ...fromPlans];
   }, [effectiveCustomVerses, mergedPlans]);
+
+  const currentRoleAudience: RoleNotificationAudience = viewIsAdmin
+    ? 'admin'
+    : viewIsPastor
+      ? 'pastor'
+      : viewLeaderArea
+        ? 'leader'
+        : 'member';
+
+  const roleWeeklyNotifications = useMemo(() => {
+    if (!isAuthenticated || memberPaused) return [];
+    return getRoleWeeklyNotifications({
+      role: currentRoleAudience,
+      now: currentClockDate,
+      groupDevotionals: effectiveGroupDevotionals,
+      area: viewLeaderArea || viewMemberArea,
+      activePlan,
+    });
+  }, [
+    isAuthenticated,
+    memberPaused,
+    currentRoleAudience,
+    currentClockDate,
+    effectiveGroupDevotionals,
+    viewLeaderArea,
+    viewMemberArea,
+    activePlan,
+  ]);
+
+  const visibleRoleNotifications = useMemo(() => {
+    const base = roleWeeklyNotifications.filter((n) => !dismissedRoleNotifIds.includes(n.id));
+    if (previewTestNotification && !dismissedRoleNotifIds.includes(previewTestNotification.id)) {
+      return [previewTestNotification, ...base];
+    }
+    return base;
+  }, [roleWeeklyNotifications, dismissedRoleNotifIds, previewTestNotification]);
+
+  // Automatic role weekly push + toast dispatch (deduplicated per notification ID)
+  useEffect(() => {
+    if (!authReady || isLoadingData || !isAuthenticated || memberPaused) return;
+    if (roleWeeklyNotifications.length === 0) return;
+
+    const storageKey = `senda_dispatched_role_notifs_v1_${userScopeId}`;
+    let persistedIds: string[] = [];
+    if (!isPreviewMode) {
+      try {
+        const raw = localStorage.getItem(storageKey);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) persistedIds = parsed.filter((x): x is string => typeof x === 'string');
+        }
+      } catch {
+        persistedIds = [];
+      }
+    }
+    const dispatchedSet = isPreviewMode ? previewDispatchedNotifRef.current : new Set(persistedIds);
+    const newlyFired: string[] = [];
+
+    for (const notif of roleWeeklyNotifications) {
+      if (dispatchedSet.has(notif.id)) continue;
+      dispatchedSet.add(notif.id);
+      newlyFired.push(notif.id);
+      setLastNotificationPreview({ title: notif.title, body: notif.body });
+      showToast(`${notif.title}: ${notif.body}`);
+      if (!isPreviewMode) {
+        void dispatchDevotionalPushNotification({
+          title: notif.title,
+          body: notif.body,
+          planId: notif.targetPlanId || 'default',
+          tag: notif.id,
+          targetTab: notif.targetTab,
+          dayNumber: notif.targetDayNumber,
+        });
+      }
+    }
+
+    if (!isPreviewMode && newlyFired.length > 0) {
+      try {
+        const merged = Array.from(dispatchedSet).slice(-40);
+        localStorage.setItem(storageKey, JSON.stringify(merged));
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+  }, [
+    authReady,
+    isLoadingData,
+    isAuthenticated,
+    memberPaused,
+    roleWeeklyNotifications,
+    userScopeId,
+    isPreviewMode,
+    showToast,
+  ]);
 
   // Active daily reminder scheduler
   useEffect(() => {
@@ -890,7 +1044,15 @@ export default function App() {
       await saveChurchAreaDevotional(areaId, '');
       setChurchAreas((areas) =>
         areas.map((area) =>
-          area.id === areaId ? { ...area, assignedDevotionalId: '', assignedWeekStart: '' } : area
+          area.id === areaId
+            ? {
+                ...area,
+                assignedDevotionalId: '',
+                assignedWeekStart: '',
+                nextDevotionalId: '',
+                nextWeekStart: '',
+              }
+            : area
         )
       );
       showToast('Devocional retirado del grupo.');
@@ -1073,12 +1235,17 @@ export default function App() {
           input.publishImmediately
         );
       } else {
-        savedDevotional = buildGroupDevotionalPayload(
-          draftPlan,
-          adminUid,
-          authorName,
-          input.publishImmediately
-        );
+        const nowIso = new Date().toISOString();
+        savedDevotional = {
+          ...buildGroupDevotionalPayload(
+            draftPlan,
+            adminUid,
+            authorName,
+            input.publishImmediately
+          ),
+          createdAtIso: nowIso,
+          updatedAtIso: nowIso,
+        };
         savePersistedGroupDevotionals([savedDevotional]);
       }
 
@@ -1171,9 +1338,20 @@ export default function App() {
         );
       }
       if (!nextPublished) {
-        setChurchAreas((areas) => areas.map((area) =>
-          area.assignedDevotionalId === plan.id ? { ...area, assignedDevotionalId: '', assignedWeekStart: '' } : area
-        ));
+        setChurchAreas((areas) =>
+          areas.map((area) => {
+            const clearCurrent = area.assignedDevotionalId === plan.id;
+            const clearNext = area.nextDevotionalId === plan.id;
+            if (!clearCurrent && !clearNext) return area;
+            return {
+              ...area,
+              assignedDevotionalId: clearCurrent ? '' : area.assignedDevotionalId,
+              assignedWeekStart: clearCurrent ? '' : area.assignedWeekStart,
+              nextDevotionalId: clearNext ? '' : area.nextDevotionalId,
+              nextWeekStart: clearNext ? '' : area.nextWeekStart,
+            };
+          })
+        );
       }
       showToast(
         nextPublished
@@ -1197,13 +1375,19 @@ export default function App() {
     }
 
     if (isPreviewMode) {
+      const existingItem = effectiveGroupDevotionals.find((d) => d.id === updatedPlan.id);
+      const nowIso = new Date().toISOString();
       const nextPublished = Boolean(updatedPlan.published);
-      const savedSim = buildGroupDevotionalPayload(
-        updatedPlan,
-        updatedPlan.ownerId || 'preview_pastor_uid',
-        'Pastor (Prueba)',
-        nextPublished
-      );
+      const savedSim: GroupDevotional = {
+        ...buildGroupDevotionalPayload(
+          updatedPlan,
+          updatedPlan.ownerId || 'preview_pastor_uid',
+          'Pastor (Prueba)',
+          nextPublished
+        ),
+        createdAtIso: existingItem?.createdAtIso || nowIso,
+        updatedAtIso: nowIso,
+      };
       if (previewExtraDevotionals.some((d) => d.id === savedSim.id) || !groupDevotionals.some((d) => d.id === savedSim.id)) {
         setPreviewExtraDevotionals((curr) => [
           savedSim,
@@ -1224,18 +1408,24 @@ export default function App() {
 
     setIsSavingEditor(true);
     try {
+      const existingItem = effectiveGroupDevotionals.find((d) => d.id === updatedPlan.id);
+      const nowIso = new Date().toISOString();
       const nextPublished = Boolean(updatedPlan.published);
       const fallbackAuthorName = isPastor
         ? accountDisplayName || user?.displayName || 'Pastor'
         : 'Administrador';
       const saved: GroupDevotional = user
         ? await saveGroupDevotional(user, updatedPlan, nextPublished)
-        : buildGroupDevotionalPayload(
-            updatedPlan,
-            updatedPlan.ownerId || (isPastor ? 'pastor_demo' : 'admin_demo'),
-            fallbackAuthorName,
-            nextPublished
-          );
+        : {
+            ...buildGroupDevotionalPayload(
+              updatedPlan,
+              updatedPlan.ownerId || (isPastor ? 'pastor_demo' : 'admin_demo'),
+              fallbackAuthorName,
+              nextPublished
+            ),
+            createdAtIso: existingItem?.createdAtIso || nowIso,
+            updatedAtIso: nowIso,
+          };
 
       setGroupDevotionals((prev) => {
         const exists = prev.some((d) => d.id === saved.id);
@@ -1253,9 +1443,18 @@ export default function App() {
       }
       if (!saved.published) {
         setChurchAreas((areas) =>
-          areas.map((area) =>
-            area.assignedDevotionalId === saved.id ? { ...area, assignedDevotionalId: '', assignedWeekStart: '' } : area
-          )
+          areas.map((area) => {
+            const clearCurrent = area.assignedDevotionalId === saved.id;
+            const clearNext = area.nextDevotionalId === saved.id;
+            if (!clearCurrent && !clearNext) return area;
+            return {
+              ...area,
+              assignedDevotionalId: clearCurrent ? '' : area.assignedDevotionalId,
+              assignedWeekStart: clearCurrent ? '' : area.assignedWeekStart,
+              nextDevotionalId: clearNext ? '' : area.nextDevotionalId,
+              nextWeekStart: clearNext ? '' : area.nextWeekStart,
+            };
+          })
         );
       }
       showToast('Cambios del devocional guardados.');
@@ -1488,7 +1687,19 @@ export default function App() {
     }
     if (clearedAreaIds.length > 0) {
       const clearedIds = new Set(clearedAreaIds);
-      setChurchAreas((areas) => areas.map((area) => clearedIds.has(area.id) ? { ...area, assignedDevotionalId: '', assignedWeekStart: '' } : area));
+      setChurchAreas((areas) =>
+        areas.map((area) =>
+          clearedIds.has(area.id)
+            ? {
+                ...area,
+                assignedDevotionalId: area.assignedDevotionalId === planId ? '' : area.assignedDevotionalId,
+                assignedWeekStart: area.assignedDevotionalId === planId ? '' : area.assignedWeekStart,
+                nextDevotionalId: area.nextDevotionalId === planId ? '' : area.nextDevotionalId,
+                nextWeekStart: area.nextDevotionalId === planId ? '' : area.nextWeekStart,
+              }
+            : area
+        )
+      );
     }
     setGroupDevotionals((prev) => {
       const remaining = prev.filter((p) => p.id !== planId);
@@ -1792,6 +2003,48 @@ export default function App() {
     }
   };
 
+  const handleRoleNotificationAction = useCallback(
+    (notif: RoleWeeklyNotification) => {
+      if (previewTestNotification?.id === notif.id) {
+        setPreviewTestNotification(null);
+      }
+      if (notif.targetTab === 'create' && viewIsPastor && !viewIsAdmin) {
+        openBlankPastorTemplate();
+      }
+      if (notif.targetPlanId) {
+        setActivePlanId(notif.targetPlanId);
+      }
+      if (typeof notif.targetDayNumber === 'number') {
+        setSelectedDayNumber(notif.targetDayNumber);
+      }
+      setActiveTab(notif.targetTab);
+    },
+    [previewTestNotification, viewIsPastor, viewIsAdmin, openBlankPastorTemplate]
+  );
+
+  const handleTestRoleNotification = async (audience: RoleNotificationAudience) => {
+    const simulated = buildPreviewRoleNotification(audience, {
+      now: currentClockDate,
+      area: viewLeaderArea || viewMemberArea || effectiveChurchAreas[0] || null,
+      activePlan,
+    });
+    setPreviewTestNotification(simulated);
+    setLastNotificationPreview({ title: simulated.title, body: simulated.body });
+    const result = await dispatchDevotionalPushNotification({
+      title: simulated.title,
+      body: simulated.body,
+      planId: simulated.targetPlanId || 'default',
+      tag: simulated.id,
+      targetTab: simulated.targetTab,
+      dayNumber: simulated.targetDayNumber,
+    });
+    showToast(
+      result.deliveredViaBrowser
+        ? `Notificación de prueba enviada (${simulated.scheduledLabel}).`
+        : `${simulated.title}: ${simulated.body}`
+    );
+  };
+
   const userDisplayLabel = user
     ? accountDisplayName || user.displayName || user.email?.split('@')[0] || 'Mi cuenta'
     : demoRole === 'admin'
@@ -1897,6 +2150,9 @@ export default function App() {
         canPreviewRoles={isAdmin && !memberPaused}
         previewRole={isAdmin ? previewRole : null}
         onSelectPreviewRole={isAdmin ? handleSelectPreviewRole : undefined}
+        unreadNotificationsCount={visibleRoleNotifications.length}
+        roleNotifications={visibleRoleNotifications}
+        onSelectNotification={handleRoleNotificationAction}
         userDisplayLabel={userDisplayLabel}
         authReady={authReady}
         onSignIn={handleSignIn}
@@ -1961,15 +2217,29 @@ export default function App() {
             onSignOut={handleSignOut}
           />
         ) : (
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={safeTab}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.18, ease: 'easeOut' }}
-              className="w-full"
-            >
+          <>
+            {safeTab !== 'editor' && !(viewIsPastor && !viewIsAdmin && safeTab === 'create') && (
+              <RoleNotificationBanner
+                notifications={visibleRoleNotifications}
+                onAction={handleRoleNotificationAction}
+                onDismiss={(id) => {
+                  if (previewTestNotification?.id === id) {
+                    setPreviewTestNotification(null);
+                  } else {
+                    setDismissedRoleNotifIds((curr) => (curr.includes(id) ? curr : [...curr, id]));
+                  }
+                }}
+              />
+            )}
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={safeTab}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.18, ease: 'easeOut' }}
+                className="w-full"
+              >
               {viewIsAdmin && safeTab === 'create' && (
                 <PlanCreator
                   onGenerate={handleGeneratePlan}
@@ -2012,6 +2282,8 @@ export default function App() {
                   isAreaLeader={Boolean(viewLeaderArea)}
                   assignedPlanId={activeGroupArea?.assignedDevotionalId || ''}
                   assignedWeekStart={!(viewIsAdmin || viewIsPastor) ? getEffectiveAreaAssignedWeekStart(activeGroupArea) : undefined}
+                  nextAssignedPlanId={activeGroupArea?.nextDevotionalId || ''}
+                  nextWeekStart={activeGroupArea?.nextWeekStart || ''}
                   onOpenAreaSelection={viewLeaderArea ? () => setActiveTab('area-selection') : undefined}
                   onSelectPlan={(planId, dayNumber) => {
                     const targetPlan = libraryPlans.find((p) => p.id === planId);
@@ -2062,6 +2334,9 @@ export default function App() {
                   isAreaSelectionPage
                   assignedPlanId={viewLeaderArea.assignedDevotionalId || ''}
                   assignedWeekStart={getEffectiveAreaAssignedWeekStart(viewLeaderArea)}
+                  nextAssignedPlanId={viewLeaderArea.nextDevotionalId || ''}
+                  nextWeekStart={viewLeaderArea.nextWeekStart || ''}
+                  assignForNextWeek={shouldAssignForNextWeek(viewLeaderArea, currentClockDate)}
                   onSelectPlan={(planId, dayNumber) => {
                     const targetPlan = availablePlans.find((p) => p.id === planId);
                     const lockOptions = getPlanLockOptions(planId);
@@ -2074,13 +2349,49 @@ export default function App() {
                     setSelectedDayNumber(targetDay);
                     setActiveTab('reader');
                   }}
+                  onRemoveNextFromArea={async () => {
+                    const area = viewLeaderArea;
+                    if (!area) return;
+                    if (isPreviewMode) {
+                      setPreviewAreaOverrides((curr) => ({
+                        ...curr,
+                        [area.id]: {
+                          assignedDevotionalId: area.assignedDevotionalId || '',
+                          assignedWeekStart: area.assignedWeekStart || '',
+                          nextDevotionalId: '',
+                          nextWeekStart: '',
+                        },
+                      }));
+                      showToast('Modo prueba: programación para el lunes retirada en simulación.');
+                      return;
+                    }
+                    try {
+                      await saveChurchAreaDevotional(area.id, '', { target: 'clear-next' });
+                      setLeaderArea((current) =>
+                        current?.id === area.id ? { ...current, nextDevotionalId: '', nextWeekStart: '' } : current
+                      );
+                      setMemberArea((current) =>
+                        current?.id === area.id ? { ...current, nextDevotionalId: '', nextWeekStart: '' } : current
+                      );
+                      showToast('Programación de la siguiente semana quitada.');
+                    } catch (error) {
+                      console.error('Could not clear next devotional from area:', error);
+                      showToast('No se pudo quitar la programación. Intenta nuevamente.');
+                      throw error;
+                    }
+                  }}
                   onRemoveFromArea={async () => {
                     const area = viewLeaderArea;
                     if (!area) return;
                     if (isPreviewMode) {
                       setPreviewAreaOverrides((curr) => ({
                         ...curr,
-                        [area.id]: { assignedDevotionalId: '', assignedWeekStart: '' },
+                        [area.id]: {
+                          assignedDevotionalId: '',
+                          assignedWeekStart: '',
+                          nextDevotionalId: '',
+                          nextWeekStart: '',
+                        },
                       }));
                       setActivePlanId((current) => (current === area.assignedDevotionalId ? null : current));
                       showToast('Modo prueba: devocional quitado en simulación (no modifica el área real).');
@@ -2089,10 +2400,26 @@ export default function App() {
                     try {
                       await saveChurchAreaDevotional(area.id, '');
                       setLeaderArea((current) =>
-                        current?.id === area.id ? { ...current, assignedDevotionalId: '', assignedWeekStart: '' } : current
+                        current?.id === area.id
+                          ? {
+                              ...current,
+                              assignedDevotionalId: '',
+                              assignedWeekStart: '',
+                              nextDevotionalId: '',
+                              nextWeekStart: '',
+                            }
+                          : current
                       );
                       setMemberArea((current) =>
-                        current?.id === area.id ? { ...current, assignedDevotionalId: '', assignedWeekStart: '' } : current
+                        current?.id === area.id
+                          ? {
+                              ...current,
+                              assignedDevotionalId: '',
+                              assignedWeekStart: '',
+                              nextDevotionalId: '',
+                              nextWeekStart: '',
+                            }
+                          : current
                       );
                       setActivePlanId((current) => current === area.assignedDevotionalId ? null : current);
                       showToast('Devocional quitado del equipo. Elige otro cuando quieras.');
@@ -2108,7 +2435,23 @@ export default function App() {
                       showToast('Ese devocional ya no está disponible para los encargados. Actualiza la lista.');
                       throw new Error('Devotional is no longer available.');
                     }
+                    const assignNext = shouldAssignForNextWeek(viewLeaderArea, currentClockDate);
+
                     if (isPreviewMode) {
+                      if (assignNext) {
+                        const nextWeekStart = getNextMondayDateKey(currentClockDate);
+                        setPreviewAreaOverrides((curr) => ({
+                          ...curr,
+                          [viewLeaderArea.id]: {
+                            assignedDevotionalId: viewLeaderArea.assignedDevotionalId || '',
+                            assignedWeekStart: getEffectiveAreaAssignedWeekStart(viewLeaderArea),
+                            nextDevotionalId: devotionalId,
+                            nextWeekStart,
+                          },
+                        }));
+                        showToast('Modo prueba: programado para el lunes sin interrumpir esta semana.');
+                        return;
+                      }
                       const simWeekStart = getEffectiveAreaAssignedWeekStart({
                         ...viewLeaderArea,
                         assignedDevotionalId: devotionalId,
@@ -2119,6 +2462,8 @@ export default function App() {
                         [viewLeaderArea.id]: {
                           assignedDevotionalId: devotionalId,
                           assignedWeekStart: simWeekStart || '',
+                          nextDevotionalId: '',
+                          nextWeekStart: '',
                         },
                       }));
                       setActivePlanId(devotionalId);
@@ -2135,10 +2480,30 @@ export default function App() {
                       return;
                     }
                     try {
-                      const savedAssignment = await saveChurchAreaDevotional(viewLeaderArea.id, devotionalId);
+                      if (assignNext) {
+                        const savedNext = await saveChurchAreaDevotional(viewLeaderArea.id, devotionalId, {
+                          target: 'next',
+                        });
+                        const nextPatch = {
+                          nextDevotionalId: savedNext.nextDevotionalId || devotionalId,
+                          nextWeekStart: savedNext.nextWeekStart || getNextMondayDateKey(currentClockDate),
+                        };
+                        setLeaderArea({ ...viewLeaderArea, ...nextPatch });
+                        setMemberArea((current) =>
+                          current?.id === viewLeaderArea.id ? { ...current, ...nextPatch } : current
+                        );
+                        showToast('Devocional programado para iniciar el lunes con tu equipo.');
+                        return;
+                      }
+
+                      const savedAssignment = await saveChurchAreaDevotional(viewLeaderArea.id, devotionalId, {
+                        target: 'current',
+                      });
                       const nextAreaPatch = {
-                        assignedDevotionalId: savedAssignment.assignedDevotionalId,
-                        assignedWeekStart: savedAssignment.assignedWeekStart,
+                        assignedDevotionalId: savedAssignment.assignedDevotionalId || devotionalId,
+                        assignedWeekStart: savedAssignment.assignedWeekStart || '',
+                        nextDevotionalId: '',
+                        nextWeekStart: '',
                       };
                       setLeaderArea({ ...viewLeaderArea, ...nextAreaPatch });
                       setMemberArea((current) =>
@@ -2319,16 +2684,21 @@ export default function App() {
 
               {safeTab === 'reminders' && (
                 <RemindersCenter
+                  role={currentRoleAudience}
                   plans={mergedPlans}
                   permissionState={permissionState}
                   onRequestPermission={handleRequestPushPermission}
                   onTestPushNotification={handleTestPushNotification}
                   onUpdatePlanReminder={handleUpdatePlanReminder}
                   lastNotificationPreview={lastNotificationPreview}
+                  roleNotifications={roleWeeklyNotifications}
+                  onNavigateNotification={handleRoleNotificationAction}
+                  onTestRoleNotification={handleTestRoleNotification}
                 />
               )}
             </motion.div>
           </AnimatePresence>
+          </>
         )}
       </main>
 

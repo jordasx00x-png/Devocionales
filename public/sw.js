@@ -97,6 +97,8 @@ self.addEventListener('notificationclick', (event) => {
           client.postMessage({
             type: 'NOTIFICATION_CLICKED',
             planId: event.notification.data?.planId || null,
+            targetTab: event.notification.data?.targetTab || null,
+            dayNumber: event.notification.data?.dayNumber || null,
           });
           return;
         }

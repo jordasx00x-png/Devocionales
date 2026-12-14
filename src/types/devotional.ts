@@ -118,8 +118,27 @@ export interface ChurchArea {
   leaderUid: string;
   assignedDevotionalId?: string;
   assignedWeekStart?: string;
+  nextDevotionalId?: string;
+  nextWeekStart?: string;
   createdAtIso?: string;
   updatedAtIso?: string;
+}
+
+export type RoleNotificationAudience = 'admin' | 'pastor' | 'leader' | 'member';
+
+export interface RoleWeeklyNotification {
+  id: string;
+  audience: RoleNotificationAudience;
+  type: 'create_devotional' | 'assign_next_week' | 'start_monday';
+  title: string;
+  body: string;
+  ctaLabel: string;
+  targetTab: AppTab;
+  targetPlanId?: string;
+  targetDayNumber?: number;
+  urgency: 'info' | 'action';
+  weekMondayKey: string;
+  scheduledLabel: string;
 }
 
 export interface GroupMemberRecord {

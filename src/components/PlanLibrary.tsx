@@ -37,9 +37,13 @@ interface PlanLibraryProps {
   isAreaSelectionPage?: boolean;
   assignedPlanId?: string;
   assignedWeekStart?: string;
+  nextAssignedPlanId?: string;
+  nextWeekStart?: string;
+  assignForNextWeek?: boolean;
   onOpenAreaSelection?: () => void;
   onAssignToArea?: (planId: string) => Promise<void>;
   onRemoveFromArea?: () => Promise<void>;
+  onRemoveNextFromArea?: () => Promise<void>;
   onSelectPlan: (planId: string, dayNumber?: number) => void;
   onEditPlan?: (planId: string) => void;
   onTogglePublished?: (plan: DevotionalPlan) => Promise<void>;
@@ -57,9 +61,13 @@ export function PlanLibrary({
   isAreaSelectionPage = false,
   assignedPlanId = '',
   assignedWeekStart,
+  nextAssignedPlanId = '',
+  nextWeekStart = '',
+  assignForNextWeek = false,
   onOpenAreaSelection,
   onAssignToArea,
   onRemoveFromArea,
+  onRemoveNextFromArea,
   onSelectPlan,
   onEditPlan,
   onTogglePublished,
@@ -159,6 +167,50 @@ export function PlanLibrary({
           </motion.button>
         )}
       </div>
+
+      {(isAreaSelectionPage || isAreaLeader) && nextAssignedPlanId && (
+        <div className="rounded-xl border border-[#DCE6DF] bg-[#F4F8F5] px-4 py-3.5 text-xs sm:text-sm text-[#1C1917] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <Clock className="w-4 h-4 text-[#234232] mt-0.5 shrink-0" aria-hidden="true" />
+            <span>
+              Próxima semana programada{nextWeekStart ? ` (${nextWeekStart})` : ''}:{' '}
+              <strong>{plans.find((p) => p.id === nextAssignedPlanId)?.title || 'Devocional seleccionado'}</strong>
+              . Iniciará automáticamente el lunes.
+            </span>
+          </div>
+          {isAreaSelectionPage && isAreaLeader && onRemoveNextFromArea && (
+            <button
+              type="button"
+              disabled={isRemovingAssignment || assigningPlanId !== null}
+              onClick={async () => {
+                setIsRemovingAssignment(true);
+                try {
+                  await onRemoveNextFromArea();
+                } catch {
+                  // Parent shows toast.
+                } finally {
+                  setIsRemovingAssignment(false);
+                }
+              }}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-[#D8D0C3] bg-white rounded-lg text-[#57534E] hover:bg-[#F3EFE6] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{isRemovingAssignment ? 'Quitando…' : 'Quitar programación'}</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {isAreaSelectionPage && isAreaLeader && assignForNextWeek && !nextAssignedPlanId && (
+        <div className="rounded-xl border border-[#C6D9CB] bg-[#F4F8F5] px-4 py-3.5 text-xs sm:text-sm text-[#1C1917] flex items-start gap-2.5">
+          <Clock className="w-4 h-4 text-[#234232] mt-0.5 shrink-0" aria-hidden="true" />
+          <span>
+            El devocional actual de tu equipo sigue activo hasta el sábado. El devocional que elijas hoy quedará{' '}
+            <strong>programado para iniciar automáticamente el lunes</strong>
+            {nextWeekStart ? ` (${nextWeekStart})` : ''}.
+          </span>
+        </div>
+      )}
 
       {/* Interactive Today Spotlight Banner */}
       {spotlightPlan && spotlightDay && (
@@ -446,24 +498,28 @@ export function PlanLibrary({
                     ) : isAreaSelectionPage ? (
                       <span
                         className={`font-semibold shrink-0 ${
-                          plan.id === assignedPlanId
-                            ? planWeekStatus === 'expired'
-                              ? 'text-[#8C2D19]'
-                              : 'text-[#234232]'
-                            : plan.published
-                              ? 'text-[#57534E]'
-                              : 'text-[#8C6D1F]'
+                          plan.id === nextAssignedPlanId
+                            ? 'text-[#234232]'
+                            : plan.id === assignedPlanId
+                              ? planWeekStatus === 'expired'
+                                ? 'text-[#8C2D19]'
+                                : 'text-[#234232]'
+                              : plan.published
+                                ? 'text-[#57534E]'
+                                : 'text-[#8C6D1F]'
                         }`}
                       >
-                        {plan.id === assignedPlanId
-                          ? planWeekStatus === 'expired'
-                            ? 'Finalizado · Bloqueado'
-                            : planWeekStatus === 'upcoming'
-                              ? 'Inicia el lunes'
-                              : 'Elegido para tu equipo'
-                          : plan.published
-                            ? 'Publicado para grupos'
-                            : 'Borrador disponible'}
+                        {plan.id === nextAssignedPlanId
+                          ? 'Programado para el lunes'
+                          : plan.id === assignedPlanId
+                            ? planWeekStatus === 'expired'
+                              ? 'Finalizado · Bloqueado'
+                              : planWeekStatus === 'upcoming'
+                                ? 'Inicia el lunes'
+                                : 'Elegido para tu equipo'
+                            : plan.published
+                              ? 'Publicado para grupos'
+                              : 'Borrador disponible'}
                       </span>
                     ) : (
                       isCurrent && (
@@ -520,7 +576,7 @@ export function PlanLibrary({
                       {isAreaSelectionPage && isAreaLeader && onAssignToArea && (
                         <button
                           type="button"
-                          disabled={plan.id === assignedPlanId || assigningPlanId !== null}
+                          disabled={plan.id === assignedPlanId || plan.id === nextAssignedPlanId || assigningPlanId !== null}
                           onClick={async () => {
                             setAssigningPlanId(plan.id);
                             try {
@@ -537,7 +593,12 @@ export function PlanLibrary({
                               : 'border-[#234232] text-[#234232] hover:bg-[#ECF2ED]'
                           }`}
                         >
-                          {plan.id === assignedPlanId ? (
+                          {plan.id === nextAssignedPlanId ? (
+                            <>
+                              <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Programado para el lunes</span>
+                            </>
+                          ) : plan.id === assignedPlanId ? (
                             planWeekStatus === 'expired' ? (
                               <>
                                 <Lock className="w-3.5 h-3.5" aria-hidden="true" />
@@ -554,9 +615,29 @@ export function PlanLibrary({
                           ) : (
                             <>
                               <UsersRound className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>Elegir para mi equipo</span>
+                              <span>{assignForNextWeek ? 'Programar para el lunes' : 'Elegir para mi equipo'}</span>
                             </>
                           )}
+                        </button>
+                      )}
+                      {isAreaSelectionPage && isAreaLeader && onRemoveNextFromArea && plan.id === nextAssignedPlanId && (
+                        <button
+                          type="button"
+                          disabled={isRemovingAssignment || assigningPlanId !== null}
+                          onClick={async () => {
+                            setIsRemovingAssignment(true);
+                            try {
+                              await onRemoveNextFromArea();
+                            } catch {
+                              // The parent displays the save error.
+                            } finally {
+                              setIsRemovingAssignment(false);
+                            }
+                          }}
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[38px] text-xs font-medium border border-[#D8D0C3] rounded-lg text-[#57534E] hover:bg-[#F3EFE6] disabled:opacity-60 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{isRemovingAssignment ? 'Quitando…' : 'Quitar programación'}</span>
                         </button>
                       )}
                       {isAreaSelectionPage && isAreaLeader && onRemoveFromArea && plan.id === assignedPlanId && (

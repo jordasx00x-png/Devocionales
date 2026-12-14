@@ -55,12 +55,16 @@ export function PastorAreasView({
         const assignedDevotional = area.assignedDevotionalId
           ? devotionalById.get(area.assignedDevotionalId) || null
           : null;
+        const nextDevotional = area.nextDevotionalId
+          ? devotionalById.get(area.nextDevotionalId) || null
+          : null;
         const isExpired = isAreaDevotionalExpired(area);
         return {
           area,
           leader,
           areaMembers,
           assignedDevotional,
+          nextDevotional,
           isExpired,
         };
       })
@@ -143,7 +147,7 @@ export function PastorAreasView({
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {areaCards.map(({ area, leader, areaMembers, assignedDevotional, isExpired }) => {
+          {areaCards.map(({ area, leader, areaMembers, assignedDevotional, nextDevotional, isExpired }) => {
             const totalInArea = (leader ? 1 : 0) + areaMembers.length;
             return (
               <article
@@ -213,6 +217,11 @@ export function PastorAreasView({
                     </div>
                   ) : (
                     <p className="text-sm text-[#6B655E] italic">Sin devocional asignado aún</p>
+                  )}
+                  {area.nextDevotionalId && (
+                    <p className="text-xs font-medium text-[#234232] pt-1">
+                      Siguiente semana (lunes): {nextDevotional?.title || 'Programado'}
+                    </p>
                   )}
                 </div>
 

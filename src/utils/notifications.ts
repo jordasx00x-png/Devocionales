@@ -44,6 +44,9 @@ export async function dispatchDevotionalPushNotification(params: {
   title: string;
   body: string;
   planId: string;
+  tag?: string;
+  targetTab?: string;
+  dayNumber?: number;
 }): Promise<PushDispatchResult> {
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return { deliveredViaBrowser: false, reason: 'unsupported' };
@@ -53,12 +56,25 @@ export async function dispatchDevotionalPushNotification(params: {
     return { deliveredViaBrowser: false, reason: Notification.permission };
   }
 
-  const options: NotificationOptions = {
+  const options: NotificationOptions & {
+    vibrate?: number[];
+    requireInteraction?: boolean;
+    renotify?: boolean;
+    silent?: boolean;
+  } = {
     body: params.body,
-    tag: `senda-reminder-${params.planId}`,
+    tag: params.tag || `senda-reminder-${params.planId}`,
+    vibrate: [250, 100, 250, 100, 250],
+    requireInteraction: true,
+    renotify: true,
+    silent: false,
+    icon: `${import.meta.env.BASE_URL}icons/senda.svg`,
+    badge: `${import.meta.env.BASE_URL}icons/senda.svg`,
     data: {
       planId: params.planId,
-      url: `${new URL(import.meta.env.BASE_URL, window.location.origin).toString()}?view=reader`,
+      targetTab: params.targetTab || 'reader',
+      dayNumber: params.dayNumber ?? null,
+      url: `${new URL(import.meta.env.BASE_URL, window.location.origin).toString()}?view=${encodeURIComponent(params.targetTab || 'reader')}`,
     },
   };
 

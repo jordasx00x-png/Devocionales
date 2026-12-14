@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   BLUEPRINT_LIMITS,
   buildGroupDevotionalPayload,
+  buildPreviewRoleNotification,
   buildSharedPlanPayload,
   calculatePlanProgress,
   createBlankPastorTemplatePlan,
@@ -14,17 +15,22 @@ import {
   getEffectiveAreaAssignedWeekStart,
   getFirstAccessibleDay,
   getGroupDevotionalWeekStatus,
+  getNextMondayDateKey,
   getNextPendingDay,
   getReminderMinuteKey,
+  getRoleWeeklyNotifications,
   getWeekMondayDateKey,
+  hasAreaNextWeekDevotional,
   isAdminEmail,
   isAreaDevotionalExpired,
   isDevotionalDayLocked,
   mergeGroupDevotionalWithProgress,
   normalizeComprehensionQuiz,
   normalizeReminder,
+  resolveEffectiveChurchArea,
   sanitizePlan,
   scoreComprehensionQuiz,
+  shouldAssignForNextWeek,
   shouldTriggerReminder,
   summarizeMemberPlanMeditations,
 } from './planLogic';
@@ -406,6 +412,9 @@ test('group active devotional locks completely at end of Day 6 and does not rest
 
   // Legacy area without explicit assignedWeekStart falls back to updatedAtIso
   const legacyArea = {
+    id: 'area_legacy',
+    name: 'Jóvenes',
+    leaderUid: 'leader_1',
     assignedDevotionalId: 'plan_123',
     updatedAtIso: new Date(2026, 11, 8, 12, 0, 0).toISOString(),
   };
@@ -460,4 +469,175 @@ test('createBlankPastorTemplatePlan generates a 6-day empty manual template with
     }
   }
 });
+
+test('shouldAssignForNextWeek pre-schedules next Monday on Fri/Sat and resolveEffectiveChurchArea promotes it on Monday', () => {
+  const mondayThisWeek = new Date(2026, 11, 7, 9, 0, 0); // Mon Dec 7
+  const friday = new Date(2026, 11, 11, 10, 0, 0); // Fri Dec 11
+  const saturday = new Date(2026, 11, 12, 18, 0, 0); // Sat Dec 12
+  const sunday = new Date(2026, 11, 13, 12, 0, 0); // Sun Dec 13
+  const nextMonday = new Date(2026, 11, 14, 7, 0, 0); // Mon Dec 14
+
+  const activeArea = {
+    id: 'area_jovenes',
+    name: 'Jóvenes',
+    leaderUid: 'leader_1',
+    assignedDevotionalId: 'plan_week1',
+    assignedWeekStart: getWeekMondayDateKey(mondayThisWeek), // 2026-12-07
+  };
+
+  // On Fri/Sat while current week is active, selecting a new devotional targets next Monday (2026-12-14)
+  assert.equal(shouldAssignForNextWeek(activeArea, friday), true);
+  assert.equal(shouldAssignForNextWeek(activeArea, saturday), true);
+  assert.equal(shouldAssignForNextWeek(activeArea, mondayThisWeek), false);
+  assert.equal(shouldAssignForNextWeek(activeArea, sunday), false);
+  assert.equal(getNextMondayDateKey(friday), '2026-12-14');
+
+  // Expired area does NOT schedule into next slot; it replaces current slot
+  const expiredArea = {
+    ...activeArea,
+    assignedWeekStart: '2026-11-30',
+  };
+  assert.equal(shouldAssignForNextWeek(expiredArea, friday), false);
+
+  // Area with nextDevotionalId keeps plan_week1 active on Fri/Sat, then promotes plan_week2 on Monday
+  const areaWithNext = {
+    ...activeArea,
+    nextDevotionalId: 'plan_week2',
+    nextWeekStart: '2026-12-14',
+  };
+  assert.equal(hasAreaNextWeekDevotional(areaWithNext, friday), true);
+  const fridayResolved = resolveEffectiveChurchArea(areaWithNext, friday);
+  assert.equal(fridayResolved.assignedDevotionalId, 'plan_week1');
+  assert.equal(fridayResolved.nextDevotionalId, 'plan_week2');
+
+  const mondayResolved = resolveEffectiveChurchArea(areaWithNext, nextMonday);
+  assert.equal(mondayResolved.assignedDevotionalId, 'plan_week2');
+  assert.equal(mondayResolved.assignedWeekStart, '2026-12-14');
+  assert.equal(mondayResolved.nextDevotionalId, '');
+  assert.equal(mondayResolved.nextWeekStart, '');
+  assert.equal(isAreaDevotionalExpired(mondayResolved, nextMonday), false);
+});
+
+test('getRoleWeeklyNotifications alerts Admin/Pastor 2 days before end, Leaders 1 day before, and Members on Monday', () => {
+  const wednesday = new Date(2026, 11, 9, 10, 0, 0); // Wed Dec 9
+  const thursday = new Date(2026, 11, 10, 10, 0, 0); // Thu Dec 10 (2 days before Sat Day 6)
+  const friday = new Date(2026, 11, 11, 10, 0, 0); // Fri Dec 11 (1 day before Sat Day 6)
+  const sunday = new Date(2026, 11, 13, 10, 0, 0); // Sun Dec 13 (1 day before Mon)
+  const nextMonday = new Date(2026, 11, 14, 8, 0, 0); // Mon Dec 14
+
+  const oldPlan = {
+    ...buildGroupDevotionalPayload(
+      sanitizePlan(SEED_PLANS[0], 'admin_1'),
+      'admin_1',
+      'Admin',
+      true
+    ),
+    createdAtIso: new Date(2026, 11, 7, 9, 0, 0).toISOString(),
+  };
+
+  // Admin & Pastors: silent on Wednesday, notified on Thursday (2 days before end)
+  assert.equal(getRoleWeeklyNotifications({ role: 'admin', now: wednesday, groupDevotionals: [oldPlan] }).length, 0);
+  const adminThu = getRoleWeeklyNotifications({ role: 'admin', now: thursday, groupDevotionals: [oldPlan] });
+  const pastorThu = getRoleWeeklyNotifications({ role: 'pastor', now: thursday, groupDevotionals: [oldPlan] });
+  assert.equal(adminThu.length, 1);
+  assert.equal(adminThu[0].type, 'create_devotional');
+  assert.ok(adminThu[0].title.includes('2 días'));
+  assert.equal(pastorThu.length, 1);
+  assert.equal(pastorThu[0].targetTab, 'create');
+
+  // Once a new devotional is created on Thursday, Admin & Pastor notification clears
+  const newPlan = { ...oldPlan, id: 'plan_next', createdAtIso: new Date(2026, 11, 10, 11, 0, 0).toISOString() };
+  assert.equal(
+    getRoleWeeklyNotifications({ role: 'admin', now: thursday, groupDevotionals: [oldPlan, newPlan] }).length,
+    0
+  );
+  assert.equal(
+    getRoleWeeklyNotifications({ role: 'pastor', now: friday, groupDevotionals: [oldPlan, newPlan] }).length,
+    0
+  );
+
+  // Encargado (Leader): silent on Thursday, notified on Friday (1 day before) and Sunday if no next-week devotional
+  const leaderArea = {
+    id: 'area_1',
+    name: 'Alabanza',
+    leaderUid: 'leader_1',
+    assignedDevotionalId: oldPlan.id,
+    assignedWeekStart: '2026-12-07',
+  };
+  assert.equal(getRoleWeeklyNotifications({ role: 'leader', now: thursday, area: leaderArea }).length, 0);
+  const leaderFri = getRoleWeeklyNotifications({ role: 'leader', now: friday, area: leaderArea });
+  assert.equal(leaderFri.length, 1);
+  assert.equal(leaderFri[0].type, 'assign_next_week');
+  assert.ok(leaderFri[0].title.includes('1 día'));
+
+  // Scheduling next week clears the leader's assignment alert
+  const scheduledArea = {
+    ...leaderArea,
+    nextDevotionalId: 'plan_next',
+    nextWeekStart: '2026-12-14',
+  };
+  assert.equal(getRoleWeeklyNotifications({ role: 'leader', now: friday, area: scheduledArea }).length, 0);
+  assert.equal(getRoleWeeklyNotifications({ role: 'leader', now: sunday, area: scheduledArea }).length, 0);
+
+  // Member: silent on Sunday/Friday, notified on Monday to start Day 1 until Day 1 is completed
+  const activePlan = sanitizePlan(SEED_PLANS[0], 'member_1');
+  activePlan.id = 'plan_next';
+  assert.equal(
+    getRoleWeeklyNotifications({ role: 'member', now: friday, area: leaderArea, activePlan }).length,
+    0
+  );
+  const memberMon = getRoleWeeklyNotifications({
+    role: 'member',
+    now: nextMonday,
+    area: scheduledArea,
+    activePlan,
+  });
+  assert.equal(memberMon.length, 1);
+  assert.equal(memberMon[0].type, 'start_monday');
+  assert.equal(memberMon[0].targetDayNumber, 1);
+
+  activePlan.days[0].completed = true;
+  assert.equal(
+    getRoleWeeklyNotifications({
+      role: 'member',
+      now: nextMonday,
+      area: scheduledArea,
+      activePlan,
+    }).length,
+    0
+  );
+});
+
+test('buildPreviewRoleNotification generates role-accurate preview alerts for admin, pastor, leader, and member', () => {
+  const sampleArea = {
+    id: 'area_jovenes',
+    name: 'Jóvenes',
+    leaderUid: 'leader_1',
+    assignedDevotionalId: 'plan_1',
+    assignedWeekStart: '2026-12-07',
+  };
+  const samplePlan = sanitizePlan(SEED_PLANS[0], 'member_1');
+  samplePlan.id = 'plan_1';
+
+  const adminPreview = buildPreviewRoleNotification('admin', { area: sampleArea, activePlan: samplePlan });
+  assert.equal(adminPreview.targetTab, 'create');
+  assert.equal(adminPreview.type, 'create_devotional');
+  assert.ok(adminPreview.title.includes('2 días'));
+
+  const pastorPreview = buildPreviewRoleNotification('pastor', { area: sampleArea, activePlan: samplePlan });
+  assert.equal(pastorPreview.targetTab, 'create');
+  assert.equal(pastorPreview.ctaLabel, 'Abrir plantilla de 6 días');
+
+  const leaderPreview = buildPreviewRoleNotification('leader', { area: sampleArea, activePlan: samplePlan });
+  assert.equal(leaderPreview.targetTab, 'area-selection');
+  assert.equal(leaderPreview.type, 'assign_next_week');
+  assert.ok(leaderPreview.body.includes('Jóvenes'));
+
+  const memberPreview = buildPreviewRoleNotification('member', { area: sampleArea, activePlan: samplePlan });
+  assert.equal(memberPreview.targetTab, 'reader');
+  assert.equal(memberPreview.targetPlanId, 'plan_1');
+  assert.equal(memberPreview.targetDayNumber, 1);
+  assert.equal(memberPreview.type, 'start_monday');
+});
+
 

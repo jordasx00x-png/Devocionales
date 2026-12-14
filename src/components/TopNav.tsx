@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ArrowRight,
   Bell,
   BookOpen,
   Bookmark,
@@ -16,7 +17,7 @@ import {
   Users,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import type { AdminPreviewRole, AppTab } from '../types/devotional';
+import type { AdminPreviewRole, AppTab, RoleWeeklyNotification } from '../types/devotional';
 
 interface TopNavProps {
   activeTab: AppTab;
@@ -28,6 +29,9 @@ interface TopNavProps {
   canPreviewRoles?: boolean;
   previewRole?: AdminPreviewRole | null;
   onSelectPreviewRole?: (role: AdminPreviewRole | null) => void;
+  unreadNotificationsCount?: number;
+  roleNotifications?: RoleWeeklyNotification[];
+  onSelectNotification?: (notification: RoleWeeklyNotification) => void;
   userDisplayLabel: string | null;
   authReady: boolean;
   onSignIn: () => void;
@@ -95,24 +99,34 @@ export function TopNav({
   canPreviewRoles = false,
   previewRole = null,
   onSelectPreviewRole,
+  unreadNotificationsCount = 0,
+  roleNotifications = [],
+  onSelectNotification,
   userDisplayLabel,
   authReady,
   onSignIn,
   onSignOut,
 }: TopNavProps) {
   const [previewMenuOpen, setPreviewMenuOpen] = useState(false);
+  const [notifMenuOpen, setNotifMenuOpen] = useState(false);
   const previewMenuRef = useRef<HTMLDivElement | null>(null);
+  const notifMenuRef = useRef<HTMLDivElement | null>(null);
+  const effectiveNotifCount = roleNotifications.length || unreadNotificationsCount;
 
   useEffect(() => {
-    if (!previewMenuOpen) return;
+    if (!previewMenuOpen && !notifMenuOpen) return;
     const handlePointerDown = (event: MouseEvent) => {
       if (previewMenuRef.current && !previewMenuRef.current.contains(event.target as Node)) {
         setPreviewMenuOpen(false);
+      }
+      if (notifMenuRef.current && !notifMenuRef.current.contains(event.target as Node)) {
+        setNotifMenuOpen(false);
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setPreviewMenuOpen(false);
+        setNotifMenuOpen(false);
       }
     };
     window.addEventListener('mousedown', handlePointerDown);
@@ -121,7 +135,7 @@ export function TopNav({
       window.removeEventListener('mousedown', handlePointerDown);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [previewMenuOpen]);
+  }, [previewMenuOpen, notifMenuOpen]);
 
   const navItems = isAuthenticated
     ? isAdmin
@@ -185,7 +199,15 @@ export function TopNav({
                         : 'text-[#6B655E] hover:text-[#1C1917] font-medium'
                     }`}
                   >
-                    {item.label}
+                    <span className="inline-flex items-center gap-1.5">
+                      <span>{item.label}</span>
+                      {item.id === 'reminders' && effectiveNotifCount > 0 && (
+                        <span
+                          aria-label={`${effectiveNotifCount} avisos pendientes`}
+                          className="w-2 h-2 rounded-full bg-[#B45309]"
+                        />
+                      )}
+                    </span>
                     {isActive && (
                       <motion.span
                         layoutId="nav-active-underline"
@@ -263,20 +285,110 @@ export function TopNav({
                 )}
               </div>
             )}
-            {isAuthenticated && isAreaLeader && (
-              <button
-                type="button"
-                onClick={() => onSelectTab('reminders')}
-                aria-label="Recordatorios"
-                title="Recordatorios"
-                className={`md:hidden p-2 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg border transition-colors ${
-                  activeTab === 'reminders'
-                    ? 'bg-[#234232] border-[#234232] text-white'
-                    : 'border-[#D8D0C3] bg-white text-[#57534E]'
-                }`}
-              >
-                <Bell className="w-4 h-4" aria-hidden="true" />
-              </button>
+            {isAuthenticated && (
+              <div className="relative" ref={notifMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreviewMenuOpen(false);
+                    setNotifMenuOpen((open) => !open);
+                  }}
+                  aria-haspopup="menu"
+                  aria-expanded={notifMenuOpen}
+                  aria-label="Notificaciones semanales y recordatorios"
+                  title="Notificaciones semanales y recordatorios"
+                  className={`relative p-2 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg border transition-colors ${
+                    activeTab === 'reminders' || notifMenuOpen
+                      ? 'bg-[#234232] border-[#234232] text-white'
+                      : 'border-[#D8D0C3] bg-white text-[#57534E] hover:bg-[#F2EDE4]'
+                  }`}
+                >
+                  <Bell className="w-4 h-4" aria-hidden="true" />
+                  {effectiveNotifCount > 0 && (
+                    <span
+                      aria-label={`${effectiveNotifCount} avisos pendientes`}
+                      className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#B45309] text-white text-[10px] font-semibold flex items-center justify-center leading-none shadow-xs"
+                    >
+                      {effectiveNotifCount}
+                    </span>
+                  )}
+                </button>
+
+                {notifMenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Notificaciones semanales"
+                    className="absolute right-0 mt-2 w-80 sm:w-96 bg-white border border-[#E6E0D6] rounded-xl shadow-xl overflow-hidden z-50"
+                  >
+                    <div className="px-4 py-3 border-b border-[#F0EBE1] flex items-center justify-between gap-2 bg-[#FAF8F4]">
+                      <p className="text-xs font-semibold text-[#1C1917]">
+                        Avisos semanales
+                      </p>
+                      <span className="text-[11px] text-[#6B655E]">
+                        {isAdmin ? 'Admin' : isPastor ? 'Pastor' : isAreaLeader ? 'Encargado' : 'Miembro'}
+                      </span>
+                    </div>
+
+                    <div className="max-h-80 overflow-y-auto divide-y divide-[#F0EBE1]">
+                      {roleNotifications.length > 0 ? (
+                        roleNotifications.map((notif) => (
+                          <div key={notif.id} className="p-3.5 space-y-2 hover:bg-[#FAF8F4] transition-colors">
+                            <div className="space-y-0.5">
+                              <p className="text-[10px] font-semibold uppercase tracking-wider text-[#7A5912]">
+                                {notif.scheduledLabel}
+                              </p>
+                              <p className="text-xs font-semibold text-[#1C1917] leading-snug">
+                                {notif.title}
+                              </p>
+                              <p className="text-xs text-[#57534E] leading-relaxed">
+                                {notif.body}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNotifMenuOpen(false);
+                                if (onSelectNotification) {
+                                  onSelectNotification(notif);
+                                } else {
+                                  onSelectTab(notif.targetTab);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#234232] text-white rounded-lg hover:bg-[#1A3326] transition-colors"
+                            >
+                              <span>{notif.ctaLabel}</span>
+                              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        ))
+                      ) : (
+                        <div className="p-4 text-xs text-[#57534E] leading-relaxed">
+                          No tienes avisos semanales pendientes hoy.{' '}
+                          {isAdmin || isPastor
+                            ? 'Se activan 2 días antes de concluir el devocional (desde el jueves).'
+                            : isAreaLeader
+                              ? 'Se activan 1 día antes (desde el viernes) para programar la siguiente semana.'
+                              : 'Se activan cada lunes para iniciar el Día 1 de tu devocional.'}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="px-4 py-2.5 border-t border-[#F0EBE1] bg-[#FAF8F4]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotifMenuOpen(false);
+                          onSelectTab('reminders');
+                        }}
+                        className="w-full inline-flex items-center justify-between text-xs font-medium text-[#234232] hover:text-[#1A3326] py-1"
+                      >
+                        <span>Configurar avisos y notificaciones push</span>
+                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
             {!authReady ? (
               <span className="text-xs text-[#6B655E] whitespace-nowrap shrink-0">
@@ -334,12 +446,20 @@ export function TopNav({
                       className="absolute top-1 w-8 h-1 rounded-full bg-[#234232]"
                     />
                   )}
-                  <Icon
-                    className={`w-[19px] h-[19px] transition-transform ${
-                      isActive ? 'scale-110 stroke-[2.25]' : ''
-                    }`}
-                    aria-hidden="true"
-                  />
+                  <div className="relative">
+                    <Icon
+                      className={`w-[19px] h-[19px] transition-transform ${
+                        isActive ? 'scale-110 stroke-[2.25]' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                    {item.id === 'reminders' && effectiveNotifCount > 0 && !isActive && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-[#B45309]"
+                      />
+                    )}
+                  </div>
                   <span
                     className={`text-[10px] tracking-tight truncate max-w-full ${
                       isActive ? 'font-semibold' : 'font-medium'

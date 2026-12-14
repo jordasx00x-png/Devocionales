@@ -46,10 +46,12 @@ import {
   generateSafeId,
   getAssignableWeekMondayKey,
   getEffectiveAreaAssignedWeekStart,
+  getNextMondayDateKey,
   normalizeDayContent,
   normalizeQuizAnswers,
   normalizeReflectionAnswers,
   normalizeReminder,
+  resolveEffectiveChurchArea,
   sanitizeId,
   sanitizePlan,
 } from '../utils/planLogic';
@@ -386,6 +388,8 @@ function hydrateChurchArea(areaId: string, data: Record<string, unknown>, fallba
   const updatedMs = toMillis(data.updatedAt);
   const assignedDevotionalId = clampText(data.assignedDevotionalId, 128, '');
   const rawWeekStart = clampText(data.assignedWeekStart, 10, '');
+  const nextDevotionalId = clampText(data.nextDevotionalId, 128, '');
+  const nextWeekStart = clampText(data.nextWeekStart, 10, '');
   const createdAtIso = createdMs ? new Date(createdMs).toISOString() : undefined;
   const updatedAtIso = updatedMs ? new Date(updatedMs).toISOString() : undefined;
   const assignedWeekStart = assignedDevotionalId
@@ -397,15 +401,17 @@ function hydrateChurchArea(areaId: string, data: Record<string, unknown>, fallba
       })
     : '';
 
-  return {
+  return resolveEffectiveChurchArea({
     id: areaId,
     name: clampText(data.name, 80, 'Área'),
     leaderUid: clampText(data.leaderUid, 128, fallbackLeaderUid),
     assignedDevotionalId,
     assignedWeekStart,
+    nextDevotionalId: nextDevotionalId && nextWeekStart ? nextDevotionalId : '',
+    nextWeekStart: nextDevotionalId && nextWeekStart ? nextWeekStart : '',
     createdAtIso,
     updatedAtIso,
-  };
+  });
 }
 
 export async function fetchChurchAreas(): Promise<ChurchArea[]> {
@@ -499,20 +505,57 @@ export function subscribeChurchArea(
 
 export async function saveChurchAreaDevotional(
   areaId: string,
-  devotionalId: string
-): Promise<{ assignedDevotionalId: string; assignedWeekStart: string }> {
+  devotionalId: string,
+  options: { target?: 'current' | 'next' | 'clear-next' | 'clear-all' } = {}
+): Promise<{
+  assignedDevotionalId?: string;
+  assignedWeekStart?: string;
+  nextDevotionalId?: string;
+  nextWeekStart?: string;
+}> {
   const safeAreaId = sanitizeId(areaId, 'area');
   const safeDevotionalId = devotionalId ? sanitizeId(devotionalId, 'plan') : '';
-  const assignedWeekStart = safeDevotionalId ? getAssignableWeekMondayKey(new Date()) : '';
+  const target = options.target ?? (safeDevotionalId ? 'current' : 'clear-all');
+
   try {
+    if (target === 'next' && safeDevotionalId) {
+      const nextWeekStart = getNextMondayDateKey(new Date());
+      await updateDoc(doc(db, 'churchAreas', safeAreaId), {
+        nextDevotionalId: safeDevotionalId,
+        nextWeekStart,
+        updatedAt: serverTimestamp(),
+      });
+      return {
+        nextDevotionalId: safeDevotionalId,
+        nextWeekStart,
+      };
+    }
+
+    if (target === 'clear-next') {
+      await updateDoc(doc(db, 'churchAreas', safeAreaId), {
+        nextDevotionalId: '',
+        nextWeekStart: '',
+        updatedAt: serverTimestamp(),
+      });
+      return {
+        nextDevotionalId: '',
+        nextWeekStart: '',
+      };
+    }
+
+    const assignedWeekStart = safeDevotionalId ? getAssignableWeekMondayKey(new Date()) : '';
     await updateDoc(doc(db, 'churchAreas', safeAreaId), {
       assignedDevotionalId: safeDevotionalId,
       assignedWeekStart,
+      nextDevotionalId: '',
+      nextWeekStart: '',
       updatedAt: serverTimestamp(),
     });
     return {
       assignedDevotionalId: safeDevotionalId,
       assignedWeekStart,
+      nextDevotionalId: '',
+      nextWeekStart: '',
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `churchAreas/${safeAreaId}`);
@@ -755,9 +798,11 @@ export async function saveGroupDevotional(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      const nowIso = new Date().toISOString();
       return {
         ...payload,
-        updatedAtIso: new Date().toISOString(),
+        createdAtIso: nowIso,
+        updatedAtIso: nowIso,
       };
     }
 
@@ -765,6 +810,7 @@ export async function saveGroupDevotional(
     const existingOwnerId = sanitizeId(String(existingData.ownerId || payload.ownerId), 'admin');
     const existingAuthorName = clampText(existingData.authorName, 80, payload.authorName) || payload.authorName;
     const effectiveAuthorName = existingOwnerId === authorUser.uid ? payload.authorName : existingAuthorName;
+    const existingCreatedMs = toMillis(existingData.createdAt);
     const updates = {
       title: payload.title,
       subtitle: payload.subtitle,
@@ -782,21 +828,29 @@ export async function saveGroupDevotional(
       ...payload,
       ownerId: existingOwnerId,
       authorName: effectiveAuthorName,
+      createdAtIso: existingCreatedMs ? new Date(existingCreatedMs).toISOString() : undefined,
       updatedAtIso: new Date().toISOString(),
     };
     savePersistedGroupDevotionals([finalLocal]);
 
     if (!published) {
-      const assignedAreas = (await fetchChurchAreas()).filter((area) => area.assignedDevotionalId === payload.id);
+      const assignedAreas = (await fetchChurchAreas()).filter(
+        (area) => area.assignedDevotionalId === payload.id || area.nextDevotionalId === payload.id
+      );
       if (assignedAreas.length >= 500) throw new Error('No se puede retirar el devocional de más de 499 grupos en una sola operación.');
       const batch = writeBatch(db);
       batch.update(docRef, updates);
       for (const area of assignedAreas) {
-        batch.update(doc(db, 'churchAreas', area.id), {
-          assignedDevotionalId: '',
-          assignedWeekStart: '',
-          updatedAt: serverTimestamp(),
-        });
+        const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+        if (area.assignedDevotionalId === payload.id) {
+          patch.assignedDevotionalId = '';
+          patch.assignedWeekStart = '';
+        }
+        if (area.nextDevotionalId === payload.id) {
+          patch.nextDevotionalId = '';
+          patch.nextWeekStart = '';
+        }
+        batch.update(doc(db, 'churchAreas', area.id), patch);
       }
       await batch.commit();
     } else {
@@ -813,16 +867,23 @@ export async function deleteGroupDevotional(planId: string): Promise<string[]> {
   const safeId = sanitizeId(planId, 'plan');
   const path = `groupDevotionals/${safeId}`;
   try {
-    const assignedAreas = (await fetchChurchAreas()).filter((area) => area.assignedDevotionalId === safeId);
+    const assignedAreas = (await fetchChurchAreas()).filter(
+      (area) => area.assignedDevotionalId === safeId || area.nextDevotionalId === safeId
+    );
     if (assignedAreas.length >= 500) throw new Error('No se puede quitar el devocional de más de 499 grupos en una sola operación.');
     const batch = writeBatch(db);
     batch.delete(doc(db, 'groupDevotionals', safeId));
     for (const area of assignedAreas) {
-      batch.update(doc(db, 'churchAreas', area.id), {
-        assignedDevotionalId: '',
-        assignedWeekStart: '',
-        updatedAt: serverTimestamp(),
-      });
+      const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+      if (area.assignedDevotionalId === safeId) {
+        patch.assignedDevotionalId = '';
+        patch.assignedWeekStart = '';
+      }
+      if (area.nextDevotionalId === safeId) {
+        patch.nextDevotionalId = '';
+        patch.nextWeekStart = '';
+      }
+      batch.update(doc(db, 'churchAreas', area.id), patch);
     }
     await batch.commit();
     recordPlanIdAsDeleted(safeId);

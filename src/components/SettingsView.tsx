@@ -318,6 +318,9 @@ export function SettingsView({
               {areas.map((area) => {
                 const leader = activeMembers.find((member) => member.uid === area.leaderUid);
                 const assignedDevotional = devotionals.find((plan) => plan.id === area.assignedDevotionalId);
+                const nextDevotional = area.nextDevotionalId
+                  ? devotionals.find((plan) => plan.id === area.nextDevotionalId)
+                  : undefined;
                 return (
                   <div key={area.id} className="grid grid-cols-1 sm:grid-cols-[1fr_minmax(240px,0.8fr)] gap-3 items-center rounded-lg border border-[#EAE5DC] bg-[#FAF8F4] p-4">
                     <div className="flex items-center gap-3 min-w-0">
@@ -333,6 +336,11 @@ export function SettingsView({
                             </span>
                           )}
                         </p>
+                        {area.nextDevotionalId && (
+                          <p className="text-xs text-[#234232] mt-0.5">
+                            Siguiente semana (lunes): {nextDevotional?.title || 'Programado'}
+                          </p>
+                        )}
                         {area.assignedDevotionalId && (
                           <button
                             type="button"
