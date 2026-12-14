@@ -1,37 +1,50 @@
 import { useEffect, useState } from 'react';
-import { BriefcaseBusiness, BookOpen, Plus, Save, UsersRound, X } from 'lucide-react';
-import type { ChurchArea, GroupDevotional, GroupMemberRecord } from '../types/devotional';
+import { BriefcaseBusiness, Eye, Plus, Save, Shield, Trash2, UserPlus, UsersRound, X } from 'lucide-react';
+import type { AdminPreviewRole, ChurchArea, GroupDevotional, GroupMemberRecord, PastorRecord } from '../types/devotional';
+import { isAreaDevotionalExpired } from '../utils/planLogic';
 
 interface SettingsViewProps {
   isAdmin: boolean;
+  isPastor?: boolean;
   currentName: string;
   isSavingName: boolean;
   onSaveName: (name: string) => Promise<void>;
   areas: ChurchArea[];
   members: GroupMemberRecord[];
+  pastors?: PastorRecord[];
   devotionals: GroupDevotional[];
   onCreateArea: (name: string) => Promise<void>;
   onAssignAreaLeader: (areaId: string, leaderUid: string) => Promise<void>;
   onAssignMemberArea: (memberUid: string, areaId: string) => Promise<void>;
   onClearAreaDevotional: (areaId: string) => Promise<void>;
+  onAddPastor?: (memberUid: string) => Promise<void>;
+  onRemovePastor?: (pastorUid: string) => Promise<void>;
+  onSelectPreviewRole?: (role: AdminPreviewRole | null) => void;
 }
 
 export function SettingsView({
   isAdmin,
+  isPastor = false,
   currentName,
   isSavingName,
   onSaveName,
   areas,
   members,
+  pastors = [],
   devotionals,
   onCreateArea,
   onAssignAreaLeader,
   onAssignMemberArea,
   onClearAreaDevotional,
+  onAddPastor,
+  onRemovePastor,
+  onSelectPreviewRole,
 }: SettingsViewProps) {
   const [name, setName] = useState(currentName);
   const [areaName, setAreaName] = useState('');
   const [isCreatingArea, setIsCreatingArea] = useState(false);
+  const [selectedPastorCandidate, setSelectedPastorCandidate] = useState('');
+  const [isUpdatingPastor, setIsUpdatingPastor] = useState(false);
 
   useEffect(() => setName(currentName), [currentName]);
 
@@ -55,13 +68,34 @@ export function SettingsView({
     }
   };
 
-  const activeMembers = members.filter((member) => member.active);
+  const handleAddPastor = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!onAddPastor || !selectedPastorCandidate) return;
+    setIsUpdatingPastor(true);
+    try {
+      await onAddPastor(selectedPastorCandidate);
+      setSelectedPastorCandidate('');
+    } catch {
+      // The parent shows the error toast.
+    } finally {
+      setIsUpdatingPastor(false);
+    }
+  };
+
+  const pastorUidSet = new Set(pastors.map((p) => p.uid));
+  const activeMembers = members.filter((member) => member.active && !pastorUidSet.has(member.uid));
 
   return (
     <section className="max-w-5xl mx-auto px-4 sm:px-6 py-10 lg:py-12 space-y-8">
       <div className="border-b border-[#E6E0D6] pb-6">
         <h1 className="font-editorial text-3xl sm:text-4xl font-medium text-[#1C1917]">Configuración</h1>
-        <p className="mt-2 text-sm text-[#57534E]">Actualiza el nombre de tu cuenta y administra las áreas de la iglesia.</p>
+        <p className="mt-2 text-sm text-[#57534E]">
+          {isAdmin
+            ? 'Actualiza el nombre de tu cuenta, administra a los pastores y organiza las áreas de la iglesia.'
+            : isPastor
+              ? 'Actualiza el nombre de tu cuenta pastoral.'
+              : 'Actualiza el nombre de tu cuenta.'}
+        </p>
       </div>
 
       <section className="bg-white border border-[#E6E0D6] rounded-xl p-5 sm:p-6 space-y-4">
@@ -91,6 +125,159 @@ export function SettingsView({
           </button>
         </form>
       </section>
+
+      {isAdmin && onSelectPreviewRole && (
+        <section className="bg-white border border-[#E6E0D6] rounded-xl p-5 sm:p-6 space-y-4">
+          <div className="flex items-start gap-3">
+            <div className="p-2 rounded-lg bg-[#ECF2ED] text-[#234232]">
+              <Eye className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 className="font-editorial text-2xl font-medium text-[#1C1917]">
+                Probar vista de otros roles
+              </h2>
+              <p className="mt-1 text-sm text-[#57534E]">
+                Recorre el sistema exactamente como lo ven los pastores, encargados de área o miembros. Es una simulación local y no altera tus datos en Firebase.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+            {(
+              [
+                {
+                  role: 'pastor' as const,
+                  title: 'Vista de Pastor',
+                  desc: 'Plantilla manual sin IA, apartado de áreas, seguimiento sin meditación privada y reportes semanales.',
+                  cta: 'Probar como Pastor',
+                },
+                {
+                  role: 'leader' as const,
+                  title: 'Vista de Encargado',
+                  desc: 'Elegir devocional semanal para su equipo, lectura del área y seguimiento de sus miembros.',
+                  cta: 'Probar como Encargado',
+                },
+                {
+                  role: 'member' as const,
+                  title: 'Vista de Miembro',
+                  desc: 'Lectura diaria con bloqueo por fecha y Día 6, versículos destacados y recordatorios.',
+                  cta: 'Probar como Miembro',
+                },
+              ]
+            ).map((card) => (
+              <div
+                key={card.role}
+                className="flex flex-col justify-between gap-4 rounded-xl border border-[#EAE5DC] bg-[#FAF8F4] p-4"
+              >
+                <div className="space-y-1">
+                  <h3 className="font-medium text-sm text-[#1C1917]">{card.title}</h3>
+                  <p className="text-xs text-[#57534E] leading-relaxed">{card.desc}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onSelectPreviewRole(card.role)}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-medium bg-[#234232] text-white rounded-lg hover:bg-[#1A3326] transition-colors"
+                >
+                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{card.cta}</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {isAdmin && onAddPastor && onRemovePastor && (
+        <section className="bg-white border border-[#E6E0D6] rounded-xl p-5 sm:p-6 space-y-5">
+          <div className="flex items-start gap-3">
+            <div className="p-2 rounded-lg bg-[#ECF2ED] text-[#234232]">
+              <Shield className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 className="font-editorial text-2xl font-medium text-[#1C1917]">Pastores</h2>
+              <p className="mt-1 text-sm text-[#57534E]">
+                Categoría independiente fuera de áreas y encargados. Los pastores pueden ver miembros, respuestas de comprensión, áreas con sus encargados, descargar reportes semanales y crear devocionales con plantilla manual (sin IA). No ven respuestas de meditación.
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={(event) => void handleAddPastor(event)} className="flex flex-col sm:flex-row gap-3 sm:items-end border-b border-[#EAE5DC] pb-5">
+            <label className="flex-1 space-y-1.5">
+              <span className="text-sm font-medium text-[#1C1917]">Añadir usuario a Pastores</span>
+              <select
+                value={selectedPastorCandidate}
+                onChange={(event) => setSelectedPastorCandidate(event.target.value)}
+                disabled={isUpdatingPastor || activeMembers.length === 0}
+                className="w-full px-3.5 py-2.5 min-h-[44px] border border-[#D8D0C3] rounded-lg bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#234232]"
+              >
+                <option value="">
+                  {activeMembers.length === 0
+                    ? 'No hay usuarios disponibles para añadir'
+                    : 'Selecciona un usuario registrado...'}
+                </option>
+                {activeMembers.map((member) => (
+                  <option key={member.uid} value={member.uid}>
+                    {member.displayName}
+                    {member.areaId
+                      ? ` (${areas.find((a) => a.id === member.areaId)?.name || 'Con área'})`
+                      : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="submit"
+              disabled={isUpdatingPastor || !selectedPastorCandidate}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] bg-[#234232] text-white rounded-lg text-sm font-medium hover:bg-[#1A3326] disabled:opacity-50 whitespace-nowrap"
+            >
+              <UserPlus className="w-4 h-4" aria-hidden="true" />
+              <span>{isUpdatingPastor ? 'Agregando…' : 'Añadir Pastor'}</span>
+            </button>
+          </form>
+
+          {pastors.length === 0 ? (
+            <p className="text-sm text-[#6B655E]">
+              Aún no hay pastores registrados en esta categoría.
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {pastors.map((pastor) => (
+                <div
+                  key={pastor.uid}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-[#EAE5DC] bg-[#FAF8F4] px-4 py-3"
+                >
+                  <div className="min-w-0">
+                    <p className="font-medium text-sm text-[#1C1917] truncate">
+                      {pastor.displayName}
+                    </p>
+                    <p className="text-xs text-[#234232]">
+                      Rol pastoral · Sin área asignada ni cargo de encargado
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isUpdatingPastor}
+                    onClick={async () => {
+                      setIsUpdatingPastor(true);
+                      try {
+                        await onRemovePastor(pastor.uid);
+                      } catch {
+                        // parent shows error
+                      } finally {
+                        setIsUpdatingPastor(false);
+                      }
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[38px] text-xs font-medium border border-[#ECCBC2] bg-white text-[#8C2D19] rounded-lg hover:bg-[#FDF3F0] disabled:opacity-50 transition-colors whitespace-nowrap"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Quitar de pastores</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {isAdmin && (
         <section className="bg-white border border-[#E6E0D6] rounded-xl p-5 sm:p-6 space-y-5">
@@ -129,7 +316,7 @@ export function SettingsView({
           ) : (
             <div className="space-y-3">
               {areas.map((area) => {
-                const leader = members.find((member) => member.uid === area.leaderUid);
+                const leader = activeMembers.find((member) => member.uid === area.leaderUid);
                 const assignedDevotional = devotionals.find((plan) => plan.id === area.assignedDevotionalId);
                 return (
                   <div key={area.id} className="grid grid-cols-1 sm:grid-cols-[1fr_minmax(240px,0.8fr)] gap-3 items-center rounded-lg border border-[#EAE5DC] bg-[#FAF8F4] p-4">
@@ -140,6 +327,11 @@ export function SettingsView({
                         <p className="text-xs text-[#6B655E]">{leader ? `Encargado: ${leader.displayName}` : 'Sin encargado asignado'}</p>
                         <p className="text-xs text-[#57534E] mt-1">
                           Devocional: {area.assignedDevotionalId ? assignedDevotional?.title || 'Asignado' : 'Sin devocional asignado'}
+                          {area.assignedDevotionalId && isAreaDevotionalExpired(area) && (
+                            <span className="ml-1.5 font-semibold text-[#8C2D19]">
+                              · Bloqueado al término del Día 6
+                            </span>
+                          )}
                         </p>
                         {area.assignedDevotionalId && (
                           <button
@@ -197,3 +389,4 @@ export function SettingsView({
     </section>
   );
 }
+

@@ -40,6 +40,7 @@ import {
 
 interface DevotionalEditorProps {
   plan: DevotionalPlan | null;
+  isPastor?: boolean;
   initialDayNumber?: number;
   isSaving: boolean;
   onSavePlan: (updatedPlan: DevotionalPlan) => Promise<void>;
@@ -49,7 +50,15 @@ interface DevotionalEditorProps {
 type EditorSection = 'cover' | number;
 type SheetZoom = 'compact' | 'normal' | 'large';
 
-function createBlankQuizQuestion(): ComprehensionQuestion {
+function createBlankQuizQuestion(blankMode = false): ComprehensionQuestion {
+  if (blankMode) {
+    return {
+      question: '',
+      options: ['', '', '', ''],
+      correctIndex: 0,
+      explanation: '',
+    };
+  }
   return {
     question: 'Nueva pregunta de comprensión sobre la lectura',
     options: ['Opción A', 'Opción B', 'Opción C', 'Opción D'],
@@ -58,7 +67,34 @@ function createBlankQuizQuestion(): ComprehensionQuestion {
   };
 }
 
-function createBlankDay(dayNumber: number): DevotionalDay {
+function createBlankDay(dayNumber: number, blankMode = false): DevotionalDay {
+  if (blankMode) {
+    return {
+      dayNumber,
+      dayLabel: `Día ${dayNumber}`,
+      title: '',
+      passageRef: '',
+      keyVerseRef: '',
+      keyVerseText: '',
+      passageContext: '',
+      crossReferences: [],
+      reflection: '',
+      questions: [...STANDARD_MEDITATION_QUESTIONS],
+      comprehensionQuiz: [createBlankQuizQuestion(true)],
+      prayer: '',
+      actionStep: '',
+      completed: false,
+      completedAt: '',
+      highlighted: false,
+      highlightTone: 'amber',
+      personalNote: '',
+      quizAnswers: [-1],
+      quizAnsweredAt: [],
+      reflectionCompleted: false,
+      reflectionCompletedAt: '',
+      reflectionAnswers: [],
+    };
+  }
   return normalizeDay(
     {
       dayNumber,
@@ -71,7 +107,7 @@ function createBlankDay(dayNumber: number): DevotionalDay {
       crossReferences: [],
       reflection: 'Escribe aquí la reflexión devocional del día.',
       questions: [...STANDARD_MEDITATION_QUESTIONS],
-      comprehensionQuiz: [createBlankQuizQuestion()],
+      comprehensionQuiz: [createBlankQuizQuestion(false)],
       prayer: 'Señor, guía mis pasos hoy conforme a tu Palabra.',
       actionStep: 'Dedica unos minutos hoy a orar y aplicar esta enseñanza.',
     },
@@ -79,15 +115,38 @@ function createBlankDay(dayNumber: number): DevotionalDay {
   );
 }
 
+function prepareEditorDraft(source: DevotionalPlan | null, preserveBlank: boolean): DevotionalPlan | null {
+  if (!source) return null;
+  if (preserveBlank || source.isLocalOnly) {
+    return {
+      ...source,
+      days: (source.days || []).map((day, idx) => ({
+        ...day,
+        dayNumber: day.dayNumber || idx + 1,
+        dayLabel: day.dayLabel || `Día ${idx + 1}`,
+        crossReferences: [...(day.crossReferences || [])],
+        questions: [...(day.questions || STANDARD_MEDITATION_QUESTIONS)],
+        comprehensionQuiz: (day.comprehensionQuiz || []).map((q) => ({
+          ...q,
+          options: [...(q.options || ['', '', '', ''])],
+        })),
+      })),
+    };
+  }
+  return sanitizePlan(source, source.ownerId, source.id);
+}
+
 export function DevotionalEditor({
   plan,
+  isPastor = false,
   initialDayNumber = 1,
   isSaving,
   onSavePlan,
   onClose,
 }: DevotionalEditorProps) {
+  const preserveBlankFields = Boolean(isPastor || plan?.isLocalOnly);
   const [draft, setDraft] = useState<DevotionalPlan | null>(() =>
-    plan ? sanitizePlan(plan, plan.ownerId, plan.id) : null
+    prepareEditorDraft(plan, preserveBlankFields)
   );
   const [activeSection, setActiveSection] = useState<EditorSection>(() =>
     initialDayNumber >= 1 && initialDayNumber <= 6 ? initialDayNumber : 'cover'
@@ -110,19 +169,17 @@ export function DevotionalEditor({
       setDraft(null);
       return;
     }
-    setDraft(sanitizePlan(plan, plan.ownerId, plan.id));
+    setDraft(prepareEditorDraft(plan, Boolean(isPastor || plan.isLocalOnly)));
     setUndoStack([]);
     setRedoStack([]);
     setIsDirty(false);
     setConfirmExit(false);
     setValidationError(null);
-  }, [plan?.id]);
+  }, [plan?.id, isPastor]);
 
   useEffect(() => {
-    if (initialDayNumber >= 1 && initialDayNumber <= 6) {
-      setActiveSection(initialDayNumber);
-    }
-  }, [initialDayNumber]);
+    setActiveSection(initialDayNumber >= 1 && initialDayNumber <= 6 ? initialDayNumber : 'cover');
+  }, [initialDayNumber, plan?.id]);
 
   const activeDay = useMemo(() => {
     if (!draft || activeSection === 'cover') return null;
@@ -301,28 +358,95 @@ export function DevotionalEditor({
       setActiveSection('cover');
       return;
     }
+    if (isPastor && draft.days.length < 6) {
+      setValidationError('El devocional semanal debe incluir los 6 días completos (Lunes a Sábado).');
+      return;
+    }
 
+    const sanitizedDays: DevotionalDay[] = [];
     for (const day of draft.days) {
       if (!day.title.trim()) {
         setValidationError(`El Día ${day.dayNumber} necesita un título.`);
         setActiveSection(day.dayNumber);
         return;
       }
+      if (isPastor) {
+        if (!day.passageRef.trim()) {
+          setValidationError(`El Día ${day.dayNumber} necesita la lectura bíblica (ej. Juan 3:1-16).`);
+          setActiveSection(day.dayNumber);
+          return;
+        }
+        if (!day.keyVerseRef.trim() || !day.keyVerseText.trim()) {
+          setValidationError(`El Día ${day.dayNumber} necesita la cita y el texto del versículo clave.`);
+          setActiveSection(day.dayNumber);
+          return;
+        }
+        if (!day.reflection.trim()) {
+          setValidationError(`El Día ${day.dayNumber} necesita la reflexión devocional.`);
+          setActiveSection(day.dayNumber);
+          return;
+        }
+        if (!day.prayer.trim() || !day.actionStep.trim()) {
+          setValidationError(`El Día ${day.dayNumber} necesita la oración y el paso práctico.`);
+          setActiveSection(day.dayNumber);
+          return;
+        }
+        if (day.comprehensionQuiz.length === 0) {
+          setValidationError(`El Día ${day.dayNumber} necesita al menos 1 pregunta de comprensión.`);
+          setActiveSection(day.dayNumber);
+          return;
+        }
+      }
+
+      const normalizedQuiz: ComprehensionQuestion[] = [];
       for (let idx = 0; idx < day.comprehensionQuiz.length; idx++) {
         const q = day.comprehensionQuiz[idx];
-        const validOpts = q.options.filter((opt) => opt.trim().length > 0);
-        if (!q.question.trim() || validOpts.length < 2) {
+        const indexedValidOpts = q.options
+          .map((opt, optIdx) => ({ text: opt.trim(), optIdx }))
+          .filter((item) => item.text.length > 0);
+
+        if (!q.question.trim() || indexedValidOpts.length < 2) {
           setValidationError(
             `En el Día ${day.dayNumber}, la pregunta de comprensión ${idx + 1} necesita enunciado y al menos 2 opciones.`
           );
           setActiveSection(day.dayNumber);
           return;
         }
+        const selectedCorrectText = q.options[q.correctIndex]?.trim() || '';
+        if (!selectedCorrectText) {
+          setValidationError(
+            `En el Día ${day.dayNumber}, la pregunta de comprensión ${idx + 1} tiene marcada una opción vacía como correcta.`
+          );
+          setActiveSection(day.dayNumber);
+          return;
+        }
+        const remappedCorrectIndex = Math.max(
+          0,
+          indexedValidOpts.findIndex((item) => item.optIdx === q.correctIndex)
+        );
+        normalizedQuiz.push({
+          ...q,
+          question: q.question.trim(),
+          options: indexedValidOpts.map((item) => item.text),
+          correctIndex: remappedCorrectIndex,
+          explanation: q.explanation.trim(),
+        });
       }
+
+      sanitizedDays.push({
+        ...day,
+        crossReferences: day.crossReferences.map((r) => r.trim()).filter(Boolean),
+        questions: day.questions.map((q) => q.trim()).filter(Boolean),
+        comprehensionQuiz: normalizedQuiz,
+      });
     }
 
     setValidationError(null);
-    const cleaned = sanitizePlan(draft, draft.ownerId, draft.id);
+    const cleaned = sanitizePlan(
+      { ...draft, days: sanitizedDays, isLocalOnly: false },
+      draft.ownerId,
+      draft.id
+    );
     await onSavePlan(cleaned);
     setDraft(cleaned);
     setIsDirty(false);
@@ -593,7 +717,7 @@ export function DevotionalEditor({
                 type="button"
                 onClick={() => {
                   const nextNum = draft.days.length + 1;
-                  const created = createBlankDay(nextNum);
+                  const created = createBlankDay(nextNum, preserveBlankFields);
                   pushDraftUpdate((prev) => ({
                     ...prev,
                     days: [...prev.days, created],
@@ -684,7 +808,7 @@ export function DevotionalEditor({
                   type="button"
                   onClick={() => {
                     const nextNum = draft.days.length + 1;
-                    const created = createBlankDay(nextNum);
+                    const created = createBlankDay(nextNum, preserveBlankFields);
                     pushDraftUpdate((prev) => ({
                       ...prev,
                       days: [...prev.days, created],
@@ -756,6 +880,7 @@ export function DevotionalEditor({
                       type="text"
                       value={draft.title}
                       maxLength={BLUEPRINT_LIMITS.titleMax}
+                      placeholder="Título del devocional semanal..."
                       onChange={(e) =>
                         pushDraftUpdate((prev) => ({ ...prev, title: e.target.value }))
                       }
@@ -790,6 +915,7 @@ export function DevotionalEditor({
                         type="text"
                         value={draft.theme}
                         maxLength={BLUEPRINT_LIMITS.themeMax}
+                        placeholder="Ej. Carta a los Filipenses"
                         onChange={(e) =>
                           pushDraftUpdate((prev) => ({ ...prev, theme: e.target.value }))
                         }
@@ -806,6 +932,7 @@ export function DevotionalEditor({
                         type="text"
                         value={draft.bibleVersion}
                         maxLength={BLUEPRINT_LIMITS.bibleVersionMax}
+                        placeholder="Ej. Reina-Valera 1960"
                         onChange={(e) =>
                           pushDraftUpdate((prev) => ({ ...prev, bibleVersion: e.target.value }))
                         }
@@ -879,6 +1006,7 @@ export function DevotionalEditor({
                       rows={4}
                       value={draft.weeklySummary}
                       maxLength={BLUEPRINT_LIMITS.weeklySummaryMax}
+                      placeholder="Describe brevemente el propósito de esta semana devocional..."
                       onFocus={(e) => {
                         lastFocusedFieldRef.current = { kind: 'weeklySummary', el: e.currentTarget };
                       }}
@@ -932,6 +1060,7 @@ export function DevotionalEditor({
                           type="text"
                           value={activeDay.passageRef}
                           maxLength={BLUEPRINT_LIMITS.passageRefMax}
+                          placeholder="Ej. Juan 15:1-12"
                           onChange={(e) =>
                             updateDay(activeDay.dayNumber, (d) => ({ ...d, passageRef: e.target.value }))
                           }
@@ -949,6 +1078,7 @@ export function DevotionalEditor({
                         type="text"
                         value={activeDay.title}
                         maxLength={BLUEPRINT_LIMITS.dayTitleMax}
+                        placeholder={`Título del ${getDevotionalWeekdayName(activeDay.dayNumber).toLowerCase()}...`}
                         onChange={(e) =>
                           updateDay(activeDay.dayNumber, (d) => ({ ...d, title: e.target.value }))
                         }
@@ -967,7 +1097,7 @@ export function DevotionalEditor({
                       value={activeDay.keyVerseRef}
                       maxLength={BLUEPRINT_LIMITS.verseRefMax}
                       aria-label="Cita del versículo clave"
-                      placeholder="Ej. Salmos 23:1"
+                      placeholder="Ej. Juan 15:5"
                       onChange={(e) =>
                         updateDay(activeDay.dayNumber, (d) => ({ ...d, keyVerseRef: e.target.value }))
                       }
@@ -978,6 +1108,7 @@ export function DevotionalEditor({
                       value={activeDay.keyVerseText}
                       maxLength={BLUEPRINT_LIMITS.verseTextMax}
                       aria-label="Texto del versículo clave"
+                      placeholder="Escribe aquí el texto bíblico completo del versículo clave..."
                       onChange={(e) =>
                         updateDay(activeDay.dayNumber, (d) => ({ ...d, keyVerseText: e.target.value }))
                       }
@@ -1205,22 +1336,45 @@ export function DevotionalEditor({
                         </p>
                       </div>
                       {activeDay.comprehensionQuiz.length < 5 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateDay(activeDay.dayNumber, (d) => ({
-                              ...d,
-                              comprehensionQuiz: [
-                                ...d.comprehensionQuiz,
-                                createBlankQuizQuestion(),
-                              ],
-                            }))
-                          }
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#ECF2ED] text-[#234232] rounded-lg hover:bg-[#DDE9E0] transition-colors"
-                        >
-                          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Agregar pregunta</span>
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {activeDay.comprehensionQuiz.length < 4 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateDay(activeDay.dayNumber, (d) => ({
+                                  ...d,
+                                  comprehensionQuiz: [
+                                    ...d.comprehensionQuiz,
+                                    ...Array.from(
+                                      { length: Math.max(0, 5 - d.comprehensionQuiz.length) },
+                                      () => createBlankQuizQuestion(preserveBlankFields)
+                                    ),
+                                  ],
+                                }))
+                              }
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-[#D8D0C3] bg-white text-[#1C1917] rounded-lg hover:bg-[#FAF8F4] transition-colors"
+                            >
+                              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Completar 5 espacios</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateDay(activeDay.dayNumber, (d) => ({
+                                ...d,
+                                comprehensionQuiz: [
+                                  ...d.comprehensionQuiz,
+                                  createBlankQuizQuestion(preserveBlankFields),
+                                ],
+                              }))
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#ECF2ED] text-[#234232] rounded-lg hover:bg-[#DDE9E0] transition-colors"
+                          >
+                            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Agregar pregunta</span>
+                          </button>
+                        </div>
                       )}
                     </div>
 
@@ -1234,7 +1388,7 @@ export function DevotionalEditor({
                           onClick={() =>
                             updateDay(activeDay.dayNumber, (d) => ({
                               ...d,
-                              comprehensionQuiz: [createBlankQuizQuestion()],
+                              comprehensionQuiz: [createBlankQuizQuestion(preserveBlankFields)],
                             }))
                           }
                           className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#234232] text-white rounded-lg hover:bg-[#1A3326]"
@@ -1263,6 +1417,7 @@ export function DevotionalEditor({
                                   type="text"
                                   value={quizItem.question}
                                   maxLength={BLUEPRINT_LIMITS.quizQuestionMax}
+                                  placeholder={`Escribe la pregunta de comprensión ${qIdx + 1}...`}
                                   onChange={(e) =>
                                     updateQuizQuestion(activeDay.dayNumber, qIdx, (q) => ({
                                       ...q,
@@ -1300,7 +1455,9 @@ export function DevotionalEditor({
                                         ...q,
                                         options: [
                                           ...q.options,
-                                          `Opción ${String.fromCharCode(65 + q.options.length)}`,
+                                          preserveBlankFields
+                                            ? ''
+                                            : `Opción ${String.fromCharCode(65 + q.options.length)}`,
                                         ],
                                       }))
                                     }
@@ -1344,6 +1501,7 @@ export function DevotionalEditor({
                                       type="text"
                                       value={optionText}
                                       maxLength={BLUEPRINT_LIMITS.quizOptionMax}
+                                      placeholder={`Opción ${letter}`}
                                       aria-label={`Opción ${letter} de pregunta ${qIdx + 1}`}
                                       onChange={(e) =>
                                         updateQuizQuestion(activeDay.dayNumber, qIdx, (q) => ({
@@ -1433,6 +1591,7 @@ export function DevotionalEditor({
                         rows={4}
                         value={activeDay.prayer}
                         maxLength={BLUEPRINT_LIMITS.prayerMax}
+                        placeholder="Escribe la oración sugerida para cerrar el día..."
                         onFocus={(e) => {
                           lastFocusedFieldRef.current = { kind: 'prayer', el: e.currentTarget };
                         }}
@@ -1451,6 +1610,7 @@ export function DevotionalEditor({
                         rows={4}
                         value={activeDay.actionStep}
                         maxLength={BLUEPRINT_LIMITS.actionStepMax}
+                        placeholder="Escribe una acción práctica concreta para aplicar hoy..."
                         onFocus={(e) => {
                           lastFocusedFieldRef.current = { kind: 'actionStep', el: e.currentTarget };
                         }}

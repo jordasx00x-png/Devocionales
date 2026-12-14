@@ -30,6 +30,7 @@ interface GroupMembersViewProps {
   reportDevotionals?: GroupDevotional[];
   areas?: ChurchArea[];
   isAdmin?: boolean;
+  isPastor?: boolean;
   isLoading: boolean;
   onRefresh: () => Promise<void>;
   onToggleMemberActive?: (uid: string, nextActive: boolean) => Promise<void>;
@@ -46,6 +47,7 @@ export function GroupMembersView({
   reportDevotionals = [],
   areas = [],
   isAdmin = false,
+  isPastor = false,
   isLoading,
   onRefresh,
   onToggleMemberActive,
@@ -55,6 +57,8 @@ export function GroupMembersView({
   title = 'Miembros del grupo',
   description = 'Revisa el avance de los miembros.',
 }: GroupMembersViewProps) {
+  const canViewAllAreas = isAdmin || isPastor;
+  const canViewMeditation = isAdmin && !isPastor;
   const publishedPlans = devotionals.filter((d) => isAdmin || d.published);
   const [searchQuery, setSearchQuery] = useState('');
   const [areaFilter, setAreaFilter] = useState<string>('all');
@@ -76,9 +80,9 @@ export function GroupMembersView({
     if (!summary || !plan) return null;
 
     const progress = summary.progressByPlanId[plan.id];
-    const privateReflections = isAdmin ? summary.privateReflectionsByPlanId?.[plan.id] : undefined;
+    const privateReflections = canViewMeditation ? summary.privateReflectionsByPlanId?.[plan.id] : undefined;
     const audit = summarizeMemberPlanQuiz(plan, progress);
-    const meditationAudit = isAdmin
+    const meditationAudit = canViewMeditation
       ? summarizeMemberPlanMeditations(plan, privateReflections)
       : null;
     const hasMissingDayQuizzes = audit.days.some((d) => d.totalCount < 5);
@@ -92,22 +96,22 @@ export function GroupMembersView({
       meditationAudit,
       hasMissingDayQuizzes,
     };
-  }, [selectedAuditRef, summaries, publishedPlans, isAdmin]);
+  }, [selectedAuditRef, summaries, publishedPlans, canViewMeditation]);
 
   useEffect(() => {
-    if (!isAdmin) {
+    if (!canViewMeditation) {
       setModalTab('comprehension');
     }
-  }, [isAdmin]);
+  }, [canViewMeditation]);
 
-  // Automatically repair plans whose days are missing comprehension questions (e.g. Day 2 & 3)
+  // Automatically repair plans whose days are missing comprehension questions (Admin only, never Pastor)
   useEffect(() => {
-    if (!isAdmin || !selectedAudit || !onRepairPlanQuizzes) return;
+    if (!canViewMeditation || !selectedAudit || !onRepairPlanQuizzes) return;
     if (selectedAudit.hasMissingDayQuizzes && !autoRepairedPlansRef.current.has(selectedAudit.planId)) {
       autoRepairedPlansRef.current.add(selectedAudit.planId);
       void onRepairPlanQuizzes(selectedAudit.planId);
     }
-  }, [isAdmin, selectedAudit, onRepairPlanQuizzes]);
+  }, [canViewMeditation, selectedAudit, onRepairPlanQuizzes]);
 
   const enrichedSummaries = useMemo(() => {
     return summaries.map((entry) => {
@@ -206,7 +210,7 @@ export function GroupMembersView({
             summaries={summaries}
             devotionals={reportPlanList}
             areas={areas}
-            title={isAdmin ? 'Fuego Nuevo · Reporte general' : 'Fuego Nuevo · ' + title}
+            title={canViewAllAreas ? 'Fuego Nuevo · Reporte general' : 'Fuego Nuevo · ' + title}
             isLoading={isLoading}
           />
           <button
@@ -333,7 +337,7 @@ export function GroupMembersView({
               </div>
             </div>
 
-            {(areas.length > 1 || (isAdmin && areas.length > 0)) && (
+            {(areas.length > 1 || (canViewAllAreas && areas.length > 0)) && (
               <div className="flex items-center gap-1.5 pt-2 border-t border-[#F0EBE1] overflow-x-auto no-scrollbar sm:flex-wrap">
                 <span className="text-[11px] font-medium text-[#6B655E] mr-1 shrink-0">Grupo:</span>
                 <button
@@ -456,12 +460,12 @@ export function GroupMembersView({
                         <div className={`grid gap-3 pt-1 ${assignedPlans.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
                           {assignedPlans.map((plan) => {
                             const prog = progressByPlanId[plan.id];
-                            const refl = isAdmin ? summaries.find((s) => s.member.uid === member.uid)?.privateReflectionsByPlanId?.[plan.id] : undefined;
+                            const refl = canViewMeditation ? summaries.find((s) => s.member.uid === member.uid)?.privateReflectionsByPlanId?.[plan.id] : undefined;
                             const done = prog?.completedCount ?? 0;
                             const total = plan.days.length || 6;
                             const pct = Math.round((done / total) * 100);
                             const quizSummary = summarizeMemberPlanQuiz(plan, prog);
-                            const meditationSummary = isAdmin ? summarizeMemberPlanMeditations(plan, refl) : null;
+                            const meditationSummary = canViewMeditation ? summarizeMemberPlanMeditations(plan, refl) : null;
                             const missingQuestionsCount = quizSummary.days.filter((d) => d.totalCount < 5).length;
                             const isRepairingThisPlan = repairingPlanId === plan.id;
                             return (
@@ -485,7 +489,7 @@ export function GroupMembersView({
                                     transition={{ duration: 0.4, ease: 'easeOut' }}
                                   />
                                 </div>
-                                {plan.days.some((day) => day.questions.length > 0) && (
+                                {!isPastor && plan.days.some((day) => day.questions.length > 0) && (
                                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#57534E]">
                                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                                       <span>Para meditar:</span>
@@ -505,7 +509,7 @@ export function GroupMembersView({
                                         );
                                       })}
                                     </div>
-                                    {isAdmin && (
+                                    {canViewMeditation && (
                                       <button
                                         type="button"
                                         onClick={() => {
@@ -528,7 +532,7 @@ export function GroupMembersView({
                                     Cuestionario: <strong className="font-medium text-[#1C1917]">{quizSummary.correctCount}/{quizSummary.totalQuestions}</strong> aciertos
                                   </span>
                                   <div className="flex items-center gap-3 shrink-0">
-                                    {isAdmin && missingQuestionsCount > 0 && onRepairPlanQuizzes && (
+                                    {canViewMeditation && missingQuestionsCount > 0 && onRepairPlanQuizzes && (
                                       <button
                                         type="button"
                                         disabled={isRepairingThisPlan}
@@ -551,7 +555,7 @@ export function GroupMembersView({
                                       className="inline-flex items-center gap-1 text-[#234232] hover:text-[#1A3326] font-medium shrink-0 underline decoration-[#A8C5B5] underline-offset-2"
                                     >
                                       <Eye className="w-3 h-3" aria-hidden="true" />
-                                      <span>{isAdmin ? 'Ver comprensión' : 'Ver respuestas'}</span>
+                                      <span>{canViewAllAreas ? 'Ver comprensión' : 'Ver respuestas'}</span>
                                     </button>
                                   </div>
                                 </div>
@@ -716,7 +720,7 @@ export function GroupMembersView({
               <div className="shrink-0 flex items-start justify-between gap-4 p-5 sm:p-6 border-b border-[#E6E0D6]">
                 <div>
                   <h3 id="audit-modal-title" className="font-editorial text-xl sm:text-2xl font-medium text-[#1C1917]">
-                    {isAdmin ? 'Respuestas del miembro' : 'Cuestionarios de comprensión'}
+                    {canViewMeditation ? 'Respuestas del miembro' : 'Cuestionarios de comprensión'}
                   </h3>
                   <p className="text-xs sm:text-sm text-[#57534E] mt-0.5">
                     Lector: <strong className="text-[#1C1917]">{selectedAudit.memberName}</strong> · Plan: {selectedAudit.planTitle}
@@ -732,7 +736,7 @@ export function GroupMembersView({
                 </button>
               </div>
 
-              {isAdmin && (
+              {canViewMeditation && (
                 <div className="shrink-0 px-5 sm:px-6 py-3 border-b border-[#E6E0D6] bg-[#F5F1E9] grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <button
                     type="button"
@@ -830,27 +834,27 @@ export function GroupMembersView({
                 <div className="flex items-center gap-2 text-[#234232] font-medium">
                   <ShieldCheck className="w-4 h-4 shrink-0 text-[#234232]" aria-hidden="true" />
                   <span>
-                    {isAdmin && modalTab === 'meditation'
-                      ? 'Solo visible para el administrador: aquí ves sus respuestas personales de meditación (los encargados no las ven).'
+                    {canViewMeditation && modalTab === 'meditation'
+                      ? 'Solo visible para el administrador: aquí ves sus respuestas personales de meditación (los encargados y pastores no las ven).'
                       : 'Cuestionario de comprensión: respuestas de opción múltiple sobre la lectura y reflexión.'}
                   </span>
                 </div>
                 <span className="font-medium text-[#1C1917] shrink-0 tabular-nums">
-                  {isAdmin && modalTab === 'meditation' && selectedAudit.meditationAudit
+                  {canViewMeditation && modalTab === 'meditation' && selectedAudit.meditationAudit
                     ? `${selectedAudit.meditationAudit.completedDaysCount} / ${selectedAudit.meditationAudit.totalMeditationDays} días`
                     : `${selectedAudit.audit.correctCount} / ${selectedAudit.audit.totalQuestions} aciertos`}
                 </span>
               </div>
 
               <div className="flex-1 min-h-0 p-5 sm:p-6 overflow-y-auto space-y-6">
-                {isAdmin && modalTab === 'comprehension' && repairingPlanId === selectedAudit.planId && (
+                {canViewMeditation && modalTab === 'comprehension' && repairingPlanId === selectedAudit.planId && (
                   <div className="flex items-center gap-2.5 rounded-xl bg-[#ECF2ED] border border-[#C3D7C7] px-4 py-3 text-xs text-[#234232]">
                     <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
                     <span>Completando automáticamente las 5 preguntas de los días sin cuestionario…</span>
                   </div>
                 )}
 
-                {(!isAdmin || modalTab === 'comprehension') ? (
+                {(!canViewMeditation || modalTab === 'comprehension') ? (
                   selectedAudit.audit.days.map((day) => (
                     <div key={day.dayNumber} className="border border-[#EAE5DC] rounded-xl p-4 bg-white space-y-3">
                       <div className="flex items-center justify-between gap-2 border-b border-[#F0EBE1] pb-2">
@@ -872,10 +876,10 @@ export function GroupMembersView({
                             <span>
                               {repairingPlanId === selectedAudit.planId
                                 ? 'Generando las 5 preguntas de comprensión para este día…'
-                                : 'Este día no tenía guardadas sus 5 preguntas de comprensión.'}
+                                : 'Este día no tiene preguntas de comprensión registradas.'}
                             </span>
                           </div>
-                          {isAdmin && onRepairPlanQuizzes && (
+                          {canViewMeditation && onRepairPlanQuizzes && (
                             <button
                               type="button"
                               disabled={repairingPlanId === selectedAudit.planId}

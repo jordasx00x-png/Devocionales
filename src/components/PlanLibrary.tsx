@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
@@ -6,6 +6,7 @@ import {
   BookOpen,
   Calendar,
   Check,
+  Clock,
   Eye,
   EyeOff,
   FileEdit,
@@ -22,6 +23,7 @@ import {
   getDevotionalWeekdayName,
   getFirstAccessibleDay,
   getFocusLabel,
+  getGroupDevotionalWeekStatus,
   isDevotionalDayLocked,
 } from '../utils/planLogic';
 
@@ -29,9 +31,13 @@ interface PlanLibraryProps {
   plans: DevotionalPlan[];
   activePlanId: string | null;
   isAdmin: boolean;
+  isPastor?: boolean;
+  currentUserId?: string;
   isAreaLeader?: boolean;
   isAreaSelectionPage?: boolean;
   assignedPlanId?: string;
+  assignedWeekStart?: string;
+  onOpenAreaSelection?: () => void;
   onAssignToArea?: (planId: string) => Promise<void>;
   onRemoveFromArea?: () => Promise<void>;
   onSelectPlan: (planId: string, dayNumber?: number) => void;
@@ -45,9 +51,13 @@ export function PlanLibrary({
   plans,
   activePlanId,
   isAdmin,
+  isPastor = false,
+  currentUserId = '',
   isAreaLeader = false,
   isAreaSelectionPage = false,
   assignedPlanId = '',
+  assignedWeekStart,
+  onOpenAreaSelection,
   onAssignToArea,
   onRemoveFromArea,
   onSelectPlan,
@@ -56,11 +66,20 @@ export function PlanLibrary({
   onDeletePlan,
   onCreateNew,
 }: PlanLibraryProps) {
+  const canBypassLock = isAdmin || isPastor;
+  const canManagePlan = (plan: DevotionalPlan) =>
+    isAdmin || (isPastor && Boolean(currentUserId) && plan.ownerId === currentUserId);
   const [search, setSearch] = useState('');
   const [focusFilter, setFocusFilter] = useState<'all' | PlanFocus>('all');
   const [planToDelete, setPlanToDelete] = useState<DevotionalPlan | null>(null);
   const [assigningPlanId, setAssigningPlanId] = useState<string | null>(null);
   const [isRemovingAssignment, setIsRemovingAssignment] = useState(false);
+  const [now, setNow] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    const interval = window.setInterval(() => setNow(new Date()), 30000);
+    return () => window.clearInterval(interval);
+  }, []);
 
   const filtered = plans.filter((p) => {
     const matchesFocus = focusFilter === 'all' || p.focus === focusFilter;
@@ -73,19 +92,34 @@ export function PlanLibrary({
     return matchesFocus && matchesText;
   });
 
+  const getLockOptions = (planId: string) => {
+    if (canBypassLock) return { isAdmin: true, now };
+    if (assignedPlanId && planId === assignedPlanId && assignedWeekStart) {
+      return { isAdmin: false, now, assignedWeekStart };
+    }
+    return { isAdmin: false, now };
+  };
+
+  const getWeekStatusForPlan = (planId: string) => {
+    if (canBypassLock || !assignedPlanId || planId !== assignedPlanId) return 'active' as const;
+    return getGroupDevotionalWeekStatus(assignedWeekStart, now);
+  };
+
   const spotlightPlan =
     !isAreaSelectionPage && plans.length > 0
       ? plans.find((p) => p.id === activePlanId) || plans[0]
       : null;
+  const spotlightWeekStatus = spotlightPlan ? getWeekStatusForPlan(spotlightPlan.id) : 'active';
+  const spotlightLockOptions = spotlightPlan ? getLockOptions(spotlightPlan.id) : { isAdmin: canBypassLock, now };
   const spotlightDay = spotlightPlan
-    ? getFirstAccessibleDay(spotlightPlan, { isAdmin })
+    ? getFirstAccessibleDay(spotlightPlan, spotlightLockOptions)
     : null;
   const spotlightLocked =
     spotlightPlan && spotlightDay
-      ? isDevotionalDayLocked(spotlightDay, { isAdmin })
+      ? isDevotionalDayLocked(spotlightDay, spotlightLockOptions)
       : false;
   const spotlightLockedCount = spotlightPlan
-    ? spotlightPlan.days.filter((d) => isDevotionalDayLocked(d, { isAdmin })).length
+    ? spotlightPlan.days.filter((d) => isDevotionalDayLocked(d, spotlightLockOptions)).length
     : 0;
 
   return (
@@ -102,15 +136,17 @@ export function PlanLibrary({
           <p className="text-sm text-[#57534E]">
             {isAdmin
               ? 'Administra los devocionales semanales de tu iglesia. Publícalos para que los encargados puedan elegirlos para su equipo.'
-              : isAreaSelectionPage
-                ? 'Revisa los devocionales creados por el administrador y elige uno para que tu equipo lo realice esta semana. La asignación también será tu lectura.'
-                : isAreaLeader
-                  ? 'Lee el devocional elegido para tu equipo. Tu propio avance también queda registrado en Mi lectura.'
-                  : 'Lee los devocionales semanales asignados a tu grupo y registra tu avance personal de forma privada.'}
+              : isPastor
+                ? 'Consulta los devocionales publicados de la iglesia y redacta los tuyos manualmente con la plantilla de 6 días para que los encargados puedan elegirlos.'
+                : isAreaSelectionPage
+                  ? 'Revisa los devocionales disponibles y elige uno para que tu equipo lo realice esta semana. La asignación también será tu lectura.'
+                  : isAreaLeader
+                    ? 'Lee el devocional elegido para tu equipo. Tu propio avance también queda registrado en Mi lectura.'
+                    : 'Lee los devocionales semanales asignados a tu grupo y registra tu avance personal de forma privada.'}
           </p>
         </div>
 
-        {isAdmin && onCreateNew && (
+        {canBypassLock && onCreateNew && (
           <motion.button
             whileHover={{ y: -1 }}
             whileTap={{ scale: 0.98 }}
@@ -119,7 +155,7 @@ export function PlanLibrary({
             className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] text-sm font-medium bg-[#234232] text-white rounded-lg hover:bg-[#1A3326] transition-colors whitespace-nowrap shrink-0 shadow-xs"
           >
             <Plus className="w-4 h-4" aria-hidden="true" />
-            <span>Crear devocional con IA</span>
+            <span>{isPastor && !isAdmin ? 'Crear plantilla manual' : 'Crear devocional con IA'}</span>
           </motion.button>
         )}
       </div>
@@ -130,22 +166,36 @@ export function PlanLibrary({
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.25 }}
-          className="relative overflow-hidden rounded-2xl border border-[#D4E0D8] bg-gradient-to-br from-[#F4F8F5] via-white to-[#FAF6EE] p-6 sm:p-7 shadow-xs"
+          className={`relative overflow-hidden rounded-2xl border p-6 sm:p-7 shadow-xs ${
+            spotlightWeekStatus === 'expired'
+              ? 'border-[#E6CFC9] bg-gradient-to-br from-[#FDF6F4] via-white to-[#FAF8F4]'
+              : 'border-[#D4E0D8] bg-gradient-to-br from-[#F4F8F5] via-white to-[#FAF6EE]'
+          }`}
         >
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
             <div className="space-y-2.5 flex-1 min-w-0">
               <div className="flex flex-wrap items-center gap-2 text-xs text-[#57534E]">
-                <span className="font-semibold text-[#234232]">
-                  {isAdmin ? 'Devocional activo' : 'Tu lectura de hoy'}
+                <span className={`font-semibold ${spotlightWeekStatus === 'expired' ? 'text-[#8C2D19]' : 'text-[#234232]'}`}>
+                  {canBypassLock
+                    ? 'Devocional activo'
+                    : spotlightWeekStatus === 'expired'
+                      ? 'Semana finalizada'
+                      : spotlightWeekStatus === 'upcoming'
+                        ? 'Próxima semana'
+                        : 'Tu lectura de hoy'}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="inline-flex items-center gap-1.5 font-medium text-[#1C1917]">
                   <Calendar className="w-3.5 h-3.5 text-[#234232]" aria-hidden="true" />
                   <span>
-                    {getDevotionalWeekdayName(spotlightDay.dayNumber)} · Día {spotlightDay.dayNumber}
+                    {spotlightWeekStatus === 'expired'
+                      ? 'Bloqueado al término del Día 6'
+                      : spotlightWeekStatus === 'upcoming'
+                        ? 'Inicia el lunes (Día 1)'
+                        : `${getDevotionalWeekdayName(spotlightDay.dayNumber)} · Día ${spotlightDay.dayNumber}`}
                   </span>
                 </span>
-                {spotlightLocked ? (
+                {spotlightWeekStatus === 'expired' ? null : spotlightLocked ? (
                   <>
                     <span aria-hidden="true">·</span>
                     <span className="inline-flex items-center gap-1 text-[#8C2D19] font-medium">
@@ -165,37 +215,77 @@ export function PlanLibrary({
               </div>
 
               <h2 className="font-editorial text-2xl sm:text-3xl font-medium text-[#1C1917] leading-snug">
-                {spotlightDay.title}
+                {spotlightWeekStatus === 'expired'
+                  ? 'El devocional de esta semana terminó'
+                  : spotlightDay.title}
               </h2>
               <p className="text-sm text-[#57534E]">
-                <strong className="font-medium text-[#1C1917]">{spotlightPlan.title}</strong> · Lectura:{' '}
-                <span className="text-[#234232] font-medium">{spotlightDay.passageRef}</span>
+                <strong className="font-medium text-[#1C1917]">{spotlightPlan.title}</strong>
+                {spotlightWeekStatus === 'expired'
+                  ? ' · Cerrado al término del Día 6 para encargados y miembros.'
+                  : (
+                    <>
+                      {' '}· Lectura:{' '}
+                      <span className="text-[#234232] font-medium">{spotlightDay.passageRef}</span>
+                    </>
+                  )}
               </p>
-              {!isAdmin && spotlightLockedCount > 0 && (
+              {!canBypassLock && spotlightWeekStatus === 'active' && spotlightLockedCount > 0 && (
                 <p className="text-xs text-[#8C2D19]">
                   {spotlightLockedCount} {spotlightLockedCount === 1 ? 'día anterior quedó bloqueado' : 'días anteriores quedaron bloqueados'} por no completarse en su fecha.
+                </p>
+              )}
+              {!canBypassLock && spotlightWeekStatus === 'expired' && (
+                <p className="text-xs text-[#8C2D19]">
+                  {isAreaLeader
+                    ? 'Elige un nuevo devocional semanal en “Elegir devocional” para iniciar una nueva semana con tu equipo.'
+                    : 'Cuando tu encargado seleccione el nuevo devocional de la semana, aparecerá aquí.'}
                 </p>
               )}
             </div>
 
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
-              <motion.button
-                whileHover={{ scale: 1.02 }}
-                whileTap={{ scale: 0.98 }}
-                type="button"
-                onClick={() => onSelectPlan(spotlightPlan.id, spotlightDay.dayNumber)}
-                className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] text-sm font-medium bg-[#234232] text-white rounded-xl hover:bg-[#1A3326] transition-colors shadow-xs whitespace-nowrap"
-              >
-                <BookOpen className="w-4 h-4" aria-hidden="true" />
-                <span>
-                  {spotlightLocked
-                    ? 'Revisar estado del plan'
-                    : spotlightDay.completed
-                      ? 'Repasar lectura'
-                      : 'Comenzar lectura de hoy'}
-                </span>
-                <ArrowRight className="w-4 h-4" aria-hidden="true" />
-              </motion.button>
+              {spotlightWeekStatus === 'expired' && isAreaLeader && onOpenAreaSelection ? (
+                <motion.button
+                  whileHover={{ scale: 1.02 }}
+                  whileTap={{ scale: 0.98 }}
+                  type="button"
+                  onClick={onOpenAreaSelection}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] text-sm font-medium bg-[#234232] text-white rounded-xl hover:bg-[#1A3326] transition-colors shadow-xs whitespace-nowrap"
+                >
+                  <UsersRound className="w-4 h-4" aria-hidden="true" />
+                  <span>Elegir nuevo devocional</span>
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </motion.button>
+              ) : (
+                <motion.button
+                  whileHover={{ scale: 1.02 }}
+                  whileTap={{ scale: 0.98 }}
+                  type="button"
+                  onClick={() => onSelectPlan(spotlightPlan.id, spotlightDay.dayNumber)}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] text-sm font-medium bg-[#234232] text-white rounded-xl hover:bg-[#1A3326] transition-colors shadow-xs whitespace-nowrap"
+                >
+                  {spotlightWeekStatus === 'expired' ? (
+                    <Lock className="w-4 h-4" aria-hidden="true" />
+                  ) : spotlightWeekStatus === 'upcoming' ? (
+                    <Clock className="w-4 h-4" aria-hidden="true" />
+                  ) : (
+                    <BookOpen className="w-4 h-4" aria-hidden="true" />
+                  )}
+                  <span>
+                    {spotlightWeekStatus === 'expired'
+                      ? 'Ver estado (Bloqueado)'
+                      : spotlightWeekStatus === 'upcoming'
+                        ? 'Inicia el lunes'
+                        : spotlightLocked
+                          ? 'Revisar estado del plan'
+                          : spotlightDay.completed
+                            ? 'Repasar lectura'
+                            : 'Comenzar lectura de hoy'}
+                  </span>
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </motion.button>
+              )}
             </div>
           </div>
         </motion.div>
@@ -255,31 +345,35 @@ export function PlanLibrary({
             {plans.length === 0
               ? isAdmin
                 ? 'Aún no has creado devocionales para tu grupo'
-                : isAreaSelectionPage
-                  ? 'El administrador todavía no ha creado devocionales disponibles'
-                  : isAreaLeader
-                    ? 'Tu equipo todavía no tiene un devocional asignado'
-                    : 'Aún no hay devocionales publicados para tu grupo'
+                : isPastor
+                  ? 'Aún no hay devocionales creados'
+                  : isAreaSelectionPage
+                    ? 'Todavía no hay devocionales disponibles'
+                    : isAreaLeader
+                      ? 'Tu equipo todavía no tiene un devocional asignado'
+                      : 'Aún no hay devocionales publicados para tu grupo'
               : 'No hay devocionales que coincidan con tu búsqueda'}
           </h2>
           <p className="text-sm text-[#57534E] max-w-md mx-auto">
             {plans.length === 0
               ? isAdmin
                 ? 'Genera tu primer devocional semanal de 6 días y publícalo para que los encargados puedan elegirlo. Los miembros lo verán después de que su encargado lo asigne.'
-                : isAreaSelectionPage
-                  ? 'Aquí aparecerán los devocionales que el administrador haya publicado para los encargados. Los borradores privados no se muestran.'
-                  : isAreaLeader
-                    ? 'Abre “Elegir devocional” para revisar los planes disponibles y asignar uno a tu equipo.'
-                    : 'Cuando el encargado seleccione un devocional para tu área, aparecerá aquí para ti.'
+                : isPastor
+                  ? 'Abre la plantilla manual para redactar un devocional semanal de 6 días con sus preguntas de comprensión y publicarlo para los encargados.'
+                  : isAreaSelectionPage
+                    ? 'Aquí aparecerán los devocionales publicados para los encargados. Los borradores privados no se muestran.'
+                    : isAreaLeader
+                      ? 'Abre “Elegir devocional” para revisar los planes disponibles y asignar uno a tu equipo.'
+                      : 'Cuando el encargado seleccione un devocional para tu área, aparecerá aquí para ti.'
               : 'Prueba limpiando el filtro de búsqueda.'}
           </p>
-          {isAdmin && onCreateNew && (
+          {canBypassLock && onCreateNew && (
             <button
               type="button"
               onClick={onCreateNew}
               className="px-4 py-2 min-h-[44px] text-sm font-medium bg-[#234232] text-white rounded-lg hover:bg-[#1A3326] transition-colors"
             >
-              Crear devocional semanal
+              {isPastor && !isAdmin ? 'Crear plantilla manual' : 'Crear devocional semanal'}
             </button>
           )}
         </motion.div>
@@ -288,11 +382,13 @@ export function PlanLibrary({
           {filtered.map((plan, idx) => {
             const progress = calculatePlanProgress(plan.days);
             const isCurrent = plan.id === activePlanId;
-            const firstAccessible = getFirstAccessibleDay(plan, { isAdmin });
+            const planLockOptions = getLockOptions(plan.id);
+            const planWeekStatus = getWeekStatusForPlan(plan.id);
+            const firstAccessible = getFirstAccessibleDay(plan, planLockOptions);
             const lockedCount =
-              isAdmin || isAreaSelectionPage
+              canBypassLock || (isAreaSelectionPage && plan.id !== assignedPlanId)
                 ? 0
-                : plan.days.filter((d) => isDevotionalDayLocked(d, { isAdmin })).length;
+                : plan.days.filter((d) => isDevotionalDayLocked(d, planLockOptions)).length;
 
             return (
               <motion.div
@@ -302,7 +398,11 @@ export function PlanLibrary({
                 transition={{ duration: 0.24, delay: Math.min(idx * 0.04, 0.24) }}
                 whileHover={{ y: -2 }}
                 className={`bg-white border rounded-xl p-6 flex flex-col justify-between gap-5 transition-shadow hover:shadow-md ${
-                  isCurrent ? 'border-[#234232] shadow-xs' : 'border-[#E6E0D6]'
+                  planWeekStatus === 'expired'
+                    ? 'border-[#E6CFC9]'
+                    : isCurrent
+                      ? 'border-[#234232] shadow-xs'
+                      : 'border-[#E6E0D6]'
                 }`}
               >
                 <div className="space-y-3">
@@ -315,7 +415,15 @@ export function PlanLibrary({
                       <span className="tabular-nums">
                         {progress.completedCount}/{progress.totalCount} días
                       </span>
-                      {lockedCount > 0 && (
+                      {planWeekStatus === 'expired' ? (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="inline-flex items-center gap-1 text-[#8C2D19] font-medium">
+                            <Lock className="w-3 h-3" aria-hidden="true" />
+                            <span>Semana finalizada</span>
+                          </span>
+                        </>
+                      ) : lockedCount > 0 ? (
                         <>
                           <span aria-hidden="true">·</span>
                           <span className="inline-flex items-center gap-1 text-[#8C2D19] font-medium">
@@ -325,9 +433,9 @@ export function PlanLibrary({
                             </span>
                           </span>
                         </>
-                      )}
+                      ) : null}
                     </div>
-                    {isAdmin ? (
+                    {canBypassLock ? (
                       <span
                         className={`font-semibold shrink-0 ${
                           plan.published ? 'text-[#234232]' : 'text-[#8C6D1F]'
@@ -339,20 +447,30 @@ export function PlanLibrary({
                       <span
                         className={`font-semibold shrink-0 ${
                           plan.id === assignedPlanId
-                            ? 'text-[#234232]'
+                            ? planWeekStatus === 'expired'
+                              ? 'text-[#8C2D19]'
+                              : 'text-[#234232]'
                             : plan.published
                               ? 'text-[#57534E]'
                               : 'text-[#8C6D1F]'
                         }`}
                       >
                         {plan.id === assignedPlanId
-                          ? 'Elegido para tu equipo'
+                          ? planWeekStatus === 'expired'
+                            ? 'Finalizado · Bloqueado'
+                            : planWeekStatus === 'upcoming'
+                              ? 'Inicia el lunes'
+                              : 'Elegido para tu equipo'
                           : plan.published
-                            ? 'Publicado por administración'
+                            ? 'Publicado para grupos'
                             : 'Borrador disponible'}
                       </span>
                     ) : (
-                      isCurrent && <span className="text-[#234232] font-semibold shrink-0">En lectura</span>
+                      isCurrent && (
+                        <span className={`font-semibold shrink-0 ${planWeekStatus === 'expired' ? 'text-[#8C2D19]' : 'text-[#234232]'}`}>
+                          {planWeekStatus === 'expired' ? 'Bloqueado (Día 6)' : planWeekStatus === 'upcoming' ? 'Inicia el lunes' : 'En lectura'}
+                        </span>
+                      )
                     )}
                   </div>
 
@@ -378,10 +496,20 @@ export function PlanLibrary({
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <button
                       type="button"
-                      onClick={() => onSelectPlan(plan.id, isAdmin ? 1 : firstAccessible.dayNumber)}
-                      className="group inline-flex items-center gap-1.5 text-sm font-medium text-[#234232] hover:text-[#1A3326] transition-colors min-h-[36px]"
+                      onClick={() => onSelectPlan(plan.id, canBypassLock ? 1 : firstAccessible.dayNumber)}
+                      className={`group inline-flex items-center gap-1.5 text-sm font-medium transition-colors min-h-[36px] ${
+                        planWeekStatus === 'expired'
+                          ? 'text-[#8C2D19] hover:text-[#6E2212]'
+                          : 'text-[#234232] hover:text-[#1A3326]'
+                      }`}
                     >
-                      <span>{isAdmin ? 'Abrir lectura' : 'Abrir devocional'}</span>
+                      <span>
+                        {canBypassLock
+                          ? 'Abrir lectura'
+                          : planWeekStatus === 'expired'
+                            ? 'Ver estado (Bloqueado)'
+                            : 'Abrir devocional'}
+                      </span>
                       <ArrowRight
                         className="w-4 h-4 transition-transform group-hover:translate-x-0.5"
                         aria-hidden="true"
@@ -403,13 +531,24 @@ export function PlanLibrary({
                               setAssigningPlanId(null);
                             }
                           }}
-                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[38px] text-xs font-medium border border-[#234232] rounded-lg text-[#234232] hover:bg-[#ECF2ED] disabled:opacity-60 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                          className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[38px] text-xs font-medium border rounded-lg disabled:opacity-70 disabled:cursor-not-allowed transition-colors whitespace-nowrap ${
+                            plan.id === assignedPlanId && planWeekStatus === 'expired'
+                              ? 'border-[#E6CFC9] text-[#8C2D19] bg-[#FDF6F4]'
+                              : 'border-[#234232] text-[#234232] hover:bg-[#ECF2ED]'
+                          }`}
                         >
                           {plan.id === assignedPlanId ? (
-                            <>
-                              <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>Elegido para tu equipo</span>
-                            </>
+                            planWeekStatus === 'expired' ? (
+                              <>
+                                <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Bloqueado (Día 6)</span>
+                              </>
+                            ) : (
+                              <>
+                                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Elegido para tu equipo</span>
+                              </>
+                            )
                           ) : assigningPlanId === plan.id ? (
                             <span>Asignando…</span>
                           ) : (
@@ -441,7 +580,7 @@ export function PlanLibrary({
                         </button>
                       )}
 
-                      {isAdmin && (
+                      {canManagePlan(plan) && (
                         <div className="flex flex-wrap items-center gap-2">
                           {onEditPlan && (
                             <button
@@ -477,7 +616,7 @@ export function PlanLibrary({
                               type="button"
                               onClick={() => setPlanToDelete(plan)}
                               aria-label={`Eliminar devocional ${plan.title}`}
-                              title="Eliminar devocional (Solo administrador)"
+                              title="Eliminar devocional"
                               className="p-2 text-[#57534E] hover:text-[#8C2D19] rounded-lg hover:bg-[#FDF3F0] transition-colors"
                             >
                               <Trash2 className="w-4 h-4" aria-hidden="true" />
@@ -494,9 +633,9 @@ export function PlanLibrary({
         </div>
       )}
 
-      {/* Explicit Confirmation Dialog: Only Administrator Can Delete */}
+      {/* Explicit Confirmation Dialog: Administrator or Authoring Pastor Can Delete */}
       <AnimatePresence>
-        {isAdmin && planToDelete && (
+        {planToDelete && canManagePlan(planToDelete) && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -527,7 +666,11 @@ export function PlanLibrary({
                     </h3>
                     <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#FAF4E6] text-[#8C6D1F] text-[11px] font-semibold tracking-wide">
                       <AlertTriangle className="w-3 h-3" aria-hidden="true" />
-                      <span>Solo tú como administrador puedes borrarlo</span>
+                      <span>
+                        {isPastor && !isAdmin
+                          ? 'Solo tú como autor o el administrador pueden borrarlo'
+                          : 'Solo tú como administrador puedes borrarlo'}
+                      </span>
                     </div>
                   </div>
                 </div>

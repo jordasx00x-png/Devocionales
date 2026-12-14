@@ -33,6 +33,7 @@ import type {
   MemberDayState,
   MemberPlanProgress,
   MemberPrivateReflections,
+  PastorRecord,
   PlanFocus,
   SharedPlan,
 } from '../types/devotional';
@@ -43,6 +44,8 @@ import {
   extractMemberProgressPayload,
   extractPrivateReflectionsPayload,
   generateSafeId,
+  getAssignableWeekMondayKey,
+  getEffectiveAreaAssignedWeekStart,
   normalizeDayContent,
   normalizeQuizAnswers,
   normalizeReflectionAnswers,
@@ -246,13 +249,131 @@ export async function checkUserAdminDoc(uid: string): Promise<boolean> {
   }
 }
 
-export async function saveAccountDisplayName(uid: string, displayName: string, isAdmin: boolean): Promise<void> {
+export async function checkUserPastorDoc(uid: string): Promise<boolean> {
+  try {
+    const snap = await getDoc(doc(db, 'pastors', sanitizeId(uid, 'user')));
+    return snap.exists();
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchPastors(): Promise<PastorRecord[]> {
+  const path = 'pastors';
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(100)));
+    return snap.docs
+      .map((pastorDoc) => {
+        const data = pastorDoc.data() as Record<string, unknown>;
+        const createdMs = toMillis(data.createdAt);
+        const updatedMs = toMillis(data.updatedAt);
+        return {
+          uid: sanitizeId(String(data.uid || pastorDoc.id), 'pastor'),
+          displayName: clampText(data.displayName, 80, 'Pastor') || 'Pastor',
+          createdAtIso: createdMs ? new Date(createdMs).toISOString() : undefined,
+          updatedAtIso: updatedMs ? new Date(updatedMs).toISOString() : undefined,
+        };
+      })
+      .sort((a, b) => a.displayName.localeCompare(b.displayName, 'es'));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function addPastorRecord(uid: string, displayName: string): Promise<PastorRecord> {
+  const safeUid = sanitizeId(uid, 'pastor');
+  const safeDisplayName = clampText(displayName, 80, 'Pastor') || 'Pastor';
+  const path = `pastors/${safeUid}`;
+  try {
+    const [areas, memberSnap] = await Promise.all([
+      fetchChurchAreas().catch(() => [] as ChurchArea[]),
+      getDoc(doc(db, 'members', safeUid)),
+    ]);
+    const leaderAreas = areas.filter((area) => area.leaderUid === safeUid);
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'pastors', safeUid), {
+      uid: safeUid,
+      displayName: safeDisplayName,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    for (const area of leaderAreas) {
+      batch.update(doc(db, 'churchAreas', area.id), {
+        leaderUid: '',
+        updatedAt: serverTimestamp(),
+      });
+    }
+    if (memberSnap.exists()) {
+      batch.delete(doc(db, 'members', safeUid));
+    }
+    await batch.commit();
+    const nowIso = new Date().toISOString();
+    return {
+      uid: safeUid,
+      displayName: safeDisplayName,
+      createdAtIso: nowIso,
+      updatedAtIso: nowIso,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function removePastorRecord(uid: string, displayName?: string): Promise<GroupMemberRecord | null> {
+  const safeUid = sanitizeId(uid, 'pastor');
+  const safeDisplayName = clampText(displayName, 80, 'Miembro') || 'Miembro';
+  const path = `pastors/${safeUid}`;
+  try {
+    const [removedSnap, memberSnap] = await Promise.all([
+      getDoc(doc(db, 'removedMembers', safeUid)),
+      getDoc(doc(db, 'members', safeUid)),
+    ]);
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'pastors', safeUid));
+    let restoredMember: GroupMemberRecord | null = null;
+    if (!removedSnap.exists() && !memberSnap.exists()) {
+      batch.set(doc(db, 'members', safeUid), {
+        uid: safeUid,
+        displayName: safeDisplayName,
+        active: true,
+        role: 'member',
+        areaId: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      restoredMember = {
+        uid: safeUid,
+        displayName: safeDisplayName,
+        active: true,
+        role: 'member',
+        areaId: '',
+        joinedAtIso: new Date().toISOString(),
+        updatedAtIso: new Date().toISOString(),
+      };
+    }
+    await batch.commit();
+    return restoredMember;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function saveAccountDisplayName(
+  uid: string,
+  displayName: string,
+  isAdmin: boolean,
+  isPastor = false
+): Promise<void> {
   const safeUid = sanitizeId(uid, 'user');
   const safeDisplayName = clampText(displayName, 80, 'Miembro');
   const batch = writeBatch(db);
   const patch = { displayName: safeDisplayName, updatedAt: serverTimestamp() };
   batch.update(doc(db, 'users', safeUid), patch);
-  if (!isAdmin) batch.update(doc(db, 'members', safeUid), patch);
+  if (isPastor) {
+    batch.update(doc(db, 'pastors', safeUid), patch);
+  } else if (!isAdmin) {
+    batch.update(doc(db, 'members', safeUid), patch);
+  }
   try {
     await batch.commit();
   } catch (error) {
@@ -260,23 +381,40 @@ export async function saveAccountDisplayName(uid: string, displayName: string, i
   }
 }
 
+function hydrateChurchArea(areaId: string, data: Record<string, unknown>, fallbackLeaderUid = ''): ChurchArea {
+  const createdMs = toMillis(data.createdAt);
+  const updatedMs = toMillis(data.updatedAt);
+  const assignedDevotionalId = clampText(data.assignedDevotionalId, 128, '');
+  const rawWeekStart = clampText(data.assignedWeekStart, 10, '');
+  const createdAtIso = createdMs ? new Date(createdMs).toISOString() : undefined;
+  const updatedAtIso = updatedMs ? new Date(updatedMs).toISOString() : undefined;
+  const assignedWeekStart = assignedDevotionalId
+    ? getEffectiveAreaAssignedWeekStart({
+        assignedDevotionalId,
+        assignedWeekStart: rawWeekStart,
+        createdAtIso,
+        updatedAtIso,
+      })
+    : '';
+
+  return {
+    id: areaId,
+    name: clampText(data.name, 80, 'Área'),
+    leaderUid: clampText(data.leaderUid, 128, fallbackLeaderUid),
+    assignedDevotionalId,
+    assignedWeekStart,
+    createdAtIso,
+    updatedAtIso,
+  };
+}
+
 export async function fetchChurchAreas(): Promise<ChurchArea[]> {
   const path = 'churchAreas';
   try {
     const snap = await getDocs(collection(db, path));
-    return snap.docs.map((areaDoc) => {
-      const data = areaDoc.data();
-      const createdMs = toMillis(data.createdAt);
-      const updatedMs = toMillis(data.updatedAt);
-      return {
-        id: areaDoc.id,
-        name: clampText(data.name, 80, 'Área'),
-        leaderUid: clampText(data.leaderUid, 128, ''),
-        assignedDevotionalId: clampText(data.assignedDevotionalId, 128, ''),
-        createdAtIso: createdMs ? new Date(createdMs).toISOString() : undefined,
-        updatedAtIso: updatedMs ? new Date(updatedMs).toISOString() : undefined,
-      };
-    }).sort((a, b) => a.name.localeCompare(b.name, 'es'));
+    return snap.docs
+      .map((areaDoc) => hydrateChurchArea(areaDoc.id, areaDoc.data() as Record<string, unknown>))
+      .sort((a, b) => a.name.localeCompare(b.name, 'es'));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -291,7 +429,22 @@ export async function saveChurchArea(area: Pick<ChurchArea, 'id' | 'name' | 'lea
   try {
     const existing = await getDoc(ref);
     if (existing.exists()) {
-      await updateDoc(ref, { name, leaderUid, updatedAt: serverTimestamp() });
+      const existingHydrated = hydrateChurchArea(safeId, existing.data() as Record<string, unknown>);
+      const updates: Record<string, unknown> = {
+        name,
+        leaderUid,
+        updatedAt: serverTimestamp(),
+      };
+      if (existingHydrated.assignedDevotionalId && existingHydrated.assignedWeekStart) {
+        updates.assignedWeekStart = existingHydrated.assignedWeekStart;
+      }
+      await updateDoc(ref, updates);
+      return {
+        ...existingHydrated,
+        name,
+        leaderUid,
+        updatedAtIso: new Date().toISOString(),
+      };
     } else {
       await setDoc(ref, {
         id: safeId,
@@ -300,8 +453,17 @@ export async function saveChurchArea(area: Pick<ChurchArea, 'id' | 'name' | 'lea
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      const nowIso = new Date().toISOString();
+      return {
+        id: safeId,
+        name,
+        leaderUid,
+        assignedDevotionalId: '',
+        assignedWeekStart: '',
+        createdAtIso: nowIso,
+        updatedAtIso: nowIso,
+      };
     }
-    return { id: safeId, name, leaderUid };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -313,17 +475,7 @@ export async function fetchChurchAreaForLeader(uid: string): Promise<ChurchArea 
     const snap = await getDocs(query(collection(db, 'churchAreas'), where('leaderUid', '==', safeUid), limit(1)));
     const areaDoc = snap.docs[0];
     if (!areaDoc) return null;
-    const data = areaDoc.data();
-    const createdMs = toMillis(data.createdAt);
-    const updatedMs = toMillis(data.updatedAt);
-    return {
-      id: areaDoc.id,
-      name: clampText(data.name, 80, 'Área'),
-      leaderUid: safeUid,
-      assignedDevotionalId: clampText(data.assignedDevotionalId, 128, ''),
-      createdAtIso: createdMs ? new Date(createdMs).toISOString() : undefined,
-      updatedAtIso: updatedMs ? new Date(updatedMs).toISOString() : undefined,
-    };
+    return hydrateChurchArea(areaDoc.id, areaDoc.data() as Record<string, unknown>, safeUid);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'churchAreas');
   }
@@ -339,30 +491,29 @@ export function subscribeChurchArea(
     doc(db, 'churchAreas', safeAreaId),
     (areaDoc) => {
       if (!areaDoc.exists()) return;
-      const data = areaDoc.data();
-      const createdMs = toMillis(data.createdAt);
-      const updatedMs = toMillis(data.updatedAt);
-      onUpdate({
-        id: areaDoc.id,
-        name: clampText(data.name, 80, 'Área'),
-        leaderUid: clampText(data.leaderUid, 128, ''),
-        assignedDevotionalId: clampText(data.assignedDevotionalId, 128, ''),
-        createdAtIso: createdMs ? new Date(createdMs).toISOString() : undefined,
-        updatedAtIso: updatedMs ? new Date(updatedMs).toISOString() : undefined,
-      });
+      onUpdate(hydrateChurchArea(areaDoc.id, areaDoc.data() as Record<string, unknown>));
     },
     onError
   );
 }
 
-export async function saveChurchAreaDevotional(areaId: string, devotionalId: string): Promise<void> {
+export async function saveChurchAreaDevotional(
+  areaId: string,
+  devotionalId: string
+): Promise<{ assignedDevotionalId: string; assignedWeekStart: string }> {
   const safeAreaId = sanitizeId(areaId, 'area');
   const safeDevotionalId = devotionalId ? sanitizeId(devotionalId, 'plan') : '';
+  const assignedWeekStart = safeDevotionalId ? getAssignableWeekMondayKey(new Date()) : '';
   try {
     await updateDoc(doc(db, 'churchAreas', safeAreaId), {
       assignedDevotionalId: safeDevotionalId,
+      assignedWeekStart,
       updatedAt: serverTimestamp(),
     });
+    return {
+      assignedDevotionalId: safeDevotionalId,
+      assignedWeekStart,
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `churchAreas/${safeAreaId}`);
   }
@@ -373,17 +524,7 @@ export async function fetchChurchAreaById(areaId: string): Promise<ChurchArea | 
   try {
     const areaDoc = await getDoc(doc(db, 'churchAreas', safeAreaId));
     if (!areaDoc.exists()) return null;
-    const data = areaDoc.data();
-    const createdMs = toMillis(data.createdAt);
-    const updatedMs = toMillis(data.updatedAt);
-    return {
-      id: areaDoc.id,
-      name: clampText(data.name, 80, 'Área'),
-      leaderUid: clampText(data.leaderUid, 128, ''),
-      assignedDevotionalId: clampText(data.assignedDevotionalId, 128, ''),
-      createdAtIso: createdMs ? new Date(createdMs).toISOString() : undefined,
-      updatedAtIso: updatedMs ? new Date(updatedMs).toISOString() : undefined,
-    };
+    return hydrateChurchArea(areaDoc.id, areaDoc.data() as Record<string, unknown>);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, `churchAreas/${safeAreaId}`);
   }
@@ -419,7 +560,8 @@ export async function saveMemberDisplayName(uid: string, displayName: string): P
 
 export async function ensureUserProfileAndMembership(
   user: User,
-  isAdmin: boolean
+  isAdmin: boolean,
+  isPastor = false
  ): Promise<{ active: boolean; needsName: boolean; displayName: string; areaId: string }> {
   const userPath = `users/${user.uid}`;
   const displayName = clampText(user.displayName || user.email?.split('@')[0], 80, 'Miembro');
@@ -458,6 +600,19 @@ export async function ensureUserProfileAndMembership(
   }
 
   if (isAdmin) {
+    return { active: true, needsName: false, displayName: currentDisplayName, areaId: '' };
+  }
+
+  if (isPastor) {
+    try {
+      const pastorSnap = await getDoc(doc(db, 'pastors', user.uid));
+      if (pastorSnap.exists()) {
+        const pastorName = clampText(pastorSnap.data().displayName, 80, currentDisplayName);
+        if (pastorName) currentDisplayName = pastorName;
+      }
+    } catch {
+      // Fallback to profile displayName
+    }
     return { active: true, needsName: false, displayName: currentDisplayName, areaId: '' };
   }
 
@@ -577,18 +732,16 @@ export function subscribeGroupDevotionals(
 }
 
 export async function saveGroupDevotional(
-  adminUser: User,
+  authorUser: User,
   plan: DevotionalPlan,
   published: boolean
 ): Promise<GroupDevotional> {
   const authorName = clampText(
-    adminUser.displayName || adminUser.email?.split('@')[0],
+    authorUser.displayName || authorUser.email?.split('@')[0],
     80,
     'Administrador'
   );
-  const payload = buildGroupDevotionalPayload(plan, adminUser.uid, authorName, published);
-  // Guarantee instant local persistence
-  savePersistedGroupDevotionals([payload]);
+  const payload = buildGroupDevotionalPayload(plan, authorUser.uid, authorName, published);
 
   const path = `groupDevotionals/${payload.id}`;
   const docRef = doc(db, 'groupDevotionals', payload.id);
@@ -596,45 +749,60 @@ export async function saveGroupDevotional(
   try {
     const existing = await getDoc(docRef);
     if (!existing.exists()) {
+      savePersistedGroupDevotionals([payload]);
       await setDoc(docRef, {
         ...payload,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-    } else {
-      const updates = {
-        title: payload.title,
-        subtitle: payload.subtitle,
-        theme: payload.theme,
-        focus: payload.focus,
-        estimatedMinutes: payload.estimatedMinutes,
-        bibleVersion: payload.bibleVersion,
-        weeklySummary: payload.weeklySummary,
-        published: payload.published,
-        days: payload.days,
-        authorName: payload.authorName,
-        updatedAt: serverTimestamp(),
+      return {
+        ...payload,
+        updatedAtIso: new Date().toISOString(),
       };
-      if (!published) {
-        const assignedAreas = (await fetchChurchAreas()).filter((area) => area.assignedDevotionalId === payload.id);
-        if (assignedAreas.length >= 500) throw new Error('No se puede retirar el devocional de más de 499 grupos en una sola operación.');
-        const batch = writeBatch(db);
-        batch.update(docRef, updates);
-        for (const area of assignedAreas) {
-          batch.update(doc(db, 'churchAreas', area.id), {
-            assignedDevotionalId: '',
-            updatedAt: serverTimestamp(),
-          });
-        }
-        await batch.commit();
-      } else {
-        await updateDoc(docRef, updates);
-      }
     }
-    return {
+
+    const existingData = existing.data() as Record<string, unknown>;
+    const existingOwnerId = sanitizeId(String(existingData.ownerId || payload.ownerId), 'admin');
+    const existingAuthorName = clampText(existingData.authorName, 80, payload.authorName) || payload.authorName;
+    const effectiveAuthorName = existingOwnerId === authorUser.uid ? payload.authorName : existingAuthorName;
+    const updates = {
+      title: payload.title,
+      subtitle: payload.subtitle,
+      theme: payload.theme,
+      focus: payload.focus,
+      estimatedMinutes: payload.estimatedMinutes,
+      bibleVersion: payload.bibleVersion,
+      weeklySummary: payload.weeklySummary,
+      published: payload.published,
+      days: payload.days,
+      authorName: effectiveAuthorName,
+      updatedAt: serverTimestamp(),
+    };
+    const finalLocal: GroupDevotional = {
       ...payload,
+      ownerId: existingOwnerId,
+      authorName: effectiveAuthorName,
       updatedAtIso: new Date().toISOString(),
     };
+    savePersistedGroupDevotionals([finalLocal]);
+
+    if (!published) {
+      const assignedAreas = (await fetchChurchAreas()).filter((area) => area.assignedDevotionalId === payload.id);
+      if (assignedAreas.length >= 500) throw new Error('No se puede retirar el devocional de más de 499 grupos en una sola operación.');
+      const batch = writeBatch(db);
+      batch.update(docRef, updates);
+      for (const area of assignedAreas) {
+        batch.update(doc(db, 'churchAreas', area.id), {
+          assignedDevotionalId: '',
+          assignedWeekStart: '',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    } else {
+      await updateDoc(docRef, updates);
+    }
+    return finalLocal;
   } catch (error) {
     console.error('Firestore saveGroupDevotional failed; the local copy is preserved but cloud sync did not complete:', error);
     throw error;
@@ -652,6 +820,7 @@ export async function deleteGroupDevotional(planId: string): Promise<string[]> {
     for (const area of assignedAreas) {
       batch.update(doc(db, 'churchAreas', area.id), {
         assignedDevotionalId: '',
+        assignedWeekStart: '',
         updatedAt: serverTimestamp(),
       });
     }

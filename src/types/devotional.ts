@@ -2,7 +2,9 @@ export type PlanFocus = 'devocional' | 'estudio' | 'grupo';
 
 export type HighlightTone = 'amber' | 'sage' | 'stone';
 
-export type UserRole = 'admin' | 'member';
+export type UserRole = 'admin' | 'pastor' | 'member';
+
+export type AdminPreviewRole = 'pastor' | 'leader' | 'member';
 
 export interface ComprehensionQuestion {
   question: string;
@@ -115,6 +117,7 @@ export interface ChurchArea {
   name: string;
   leaderUid: string;
   assignedDevotionalId?: string;
+  assignedWeekStart?: string;
   createdAtIso?: string;
   updatedAtIso?: string;
 }
@@ -126,6 +129,13 @@ export interface GroupMemberRecord {
   role: 'member';
   areaId?: string;
   joinedAtIso?: string;
+  updatedAtIso?: string;
+}
+
+export interface PastorRecord {
+  uid: string;
+  displayName: string;
+  createdAtIso?: string;
   updatedAtIso?: string;
 }
 
@@ -174,6 +184,7 @@ export type AppTab =
   | 'create'
   | 'library'
   | 'area-selection'
+  | 'areas'
   | 'reader'
   | 'editor'
   | 'members'

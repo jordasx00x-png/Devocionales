@@ -30,6 +30,7 @@ import {
   getDevotionalWeekdayName,
   getFirstAccessibleDay,
   getFocusLabel,
+  getGroupDevotionalWeekStatus,
   isDevotionalDayLocked,
   recordToQuizAnswers,
   scoreComprehensionQuiz,
@@ -41,6 +42,11 @@ interface PlanReaderProps {
   selectedDayNumber: number;
   userScopeId: string;
   isAdmin: boolean;
+  isPastor?: boolean;
+  canManageActivePlan?: boolean;
+  isAreaLeader?: boolean;
+  assignedWeekStart?: string;
+  onOpenAreaSelection?: () => void;
   onSelectDay: (dayNumber: number) => void;
   onUpdateDayProgress: (dayNumber: number, patch: Partial<DevotionalDay>) => void;
   onUpdateDayContent?: (dayNumber: number, patch: Partial<DevotionalDay>) => void;
@@ -74,6 +80,11 @@ export function PlanReader({
   selectedDayNumber,
   userScopeId,
   isAdmin,
+  isPastor = false,
+  canManageActivePlan = false,
+  isAreaLeader = false,
+  assignedWeekStart,
+  onOpenAreaSelection,
   onSelectDay,
   onUpdateDayProgress,
   onUpdateDayContent,
@@ -87,6 +98,8 @@ export function PlanReader({
   isRepairingQuizzes = false,
   onFallbackAction,
 }: PlanReaderProps) {
+  const canBypassLock = isAdmin || isPastor;
+  const canEditThisPlan = isAdmin || (isPastor && canManageActivePlan);
   const [editingDay, setEditingDay] = useState(false);
   const [showRefine, setShowRefine] = useState(false);
   const [refineInstruction, setRefineInstruction] = useState('');
@@ -166,6 +179,11 @@ export function PlanReader({
   }, [plan?.id, selectedDayNumber]);
 
   const currentWeekday = getCurrentDevotionalWeekdayIndex(now);
+  const weekStatus = !canBypassLock ? getGroupDevotionalWeekStatus(assignedWeekStart, now) : 'active';
+  const lockOptions = useMemo(
+    () => ({ isAdmin: canBypassLock, now, assignedWeekStart }),
+    [canBypassLock, now, assignedWeekStart]
+  );
 
   const requestedDay = useMemo(() => {
     if (!plan) return null;
@@ -174,46 +192,48 @@ export function PlanReader({
 
   const allDaysLocked = useMemo(() => {
     if (!plan) return false;
-    return plan.days.every((d) => isDevotionalDayLocked(d, { isAdmin, now }));
-  }, [plan, isAdmin, now]);
+    return plan.days.every((d) => isDevotionalDayLocked(d, lockOptions));
+  }, [plan, lockOptions]);
 
   const activeDay = useMemo(() => {
     if (!plan || !requestedDay) return null;
-    if (!isDevotionalDayLocked(requestedDay, { isAdmin, now })) {
+    if (!isDevotionalDayLocked(requestedDay, lockOptions)) {
       return requestedDay;
     }
-    return getFirstAccessibleDay(plan, { isAdmin, now });
-  }, [plan, requestedDay, isAdmin, now]);
+    return getFirstAccessibleDay(plan, lockOptions);
+  }, [plan, requestedDay, lockOptions]);
 
   // Sync URL/selectedDayNumber away from locked days automatically
   useEffect(() => {
     if (!plan || !requestedDay || !activeDay) return;
-    if (isDevotionalDayLocked(requestedDay, { isAdmin, now }) && !allDaysLocked) {
+    if (isDevotionalDayLocked(requestedDay, lockOptions) && !allDaysLocked) {
       if (activeDay.dayNumber !== selectedDayNumber) {
         onSelectDay(activeDay.dayNumber);
       }
     }
-  }, [plan, requestedDay, activeDay, isAdmin, now, allDaysLocked, selectedDayNumber, onSelectDay]);
+  }, [plan, requestedDay, activeDay, lockOptions, allDaysLocked, selectedDayNumber, onSelectDay]);
 
   if (!plan || !activeDay) {
     return (
       <section className="max-w-3xl mx-auto px-4 sm:px-6 py-16 text-center space-y-4">
         <h1 className="font-editorial text-3xl font-medium text-[#1C1917]">
-          {isAdmin
+          {canBypassLock
             ? 'Aún no hay un devocional seleccionado'
             : 'Aún no hay devocionales asignados a tu grupo'}
         </h1>
         <p className="text-sm text-[#57534E]">
           {isAdmin
             ? 'Crea un devocional semanal con inteligencia artificial o elige uno de tu biblioteca.'
-            : 'Cuando el encargado elija el devocional semanal de tu grupo, podrás leerlo y cumplirlo aquí.'}
+            : isPastor
+              ? 'Crea un devocional manual desde tu plantilla o elige uno de tu biblioteca.'
+              : 'Cuando el encargado elija el devocional semanal de tu grupo, podrás leerlo y cumplirlo aquí.'}
         </p>
         <button
           type="button"
           onClick={onFallbackAction}
           className="px-5 py-2.5 min-h-[44px] text-sm font-medium bg-[#234232] text-white rounded-lg hover:bg-[#1A3326] transition-colors"
         >
-          {isAdmin ? 'Crear devocional semanal' : 'Ver devocionales del grupo'}
+          {isAdmin ? 'Crear devocional semanal' : isPastor ? 'Crear plantilla manual' : 'Ver devocionales del grupo'}
         </button>
       </section>
     );
@@ -222,17 +242,17 @@ export function PlanReader({
   const progress = calculatePlanProgress(plan.days);
   const toneConfig =
     TONE_OPTIONS.find((t) => t.id === activeDay.highlightTone) || TONE_OPTIONS[0];
-  const canEditContent = isAdmin && Boolean(onUpdateDayContent);
-  const activeDayIsLocked = isDevotionalDayLocked(activeDay, { isAdmin, now });
+  const canEditContent = canEditThisPlan && Boolean(onUpdateDayContent);
+  const activeDayIsLocked = isDevotionalDayLocked(activeDay, lockOptions);
 
   const prevUnlockedDay = [...plan.days]
     .reverse()
-    .find((d) => d.dayNumber < activeDay.dayNumber && !isDevotionalDayLocked(d, { isAdmin, now }));
+    .find((d) => d.dayNumber < activeDay.dayNumber && !isDevotionalDayLocked(d, lockOptions));
   const nextUnlockedDay = plan.days.find(
-    (d) => d.dayNumber > activeDay.dayNumber && !isDevotionalDayLocked(d, { isAdmin, now })
+    (d) => d.dayNumber > activeDay.dayNumber && !isDevotionalDayLocked(d, lockOptions)
   );
 
-  const lockedCount = plan.days.filter((d) => isDevotionalDayLocked(d, { isAdmin, now })).length;
+  const lockedCount = plan.days.filter((d) => isDevotionalDayLocked(d, lockOptions)).length;
 
   const answeredReflectionsCount = (activeDay.reflectionAnswers || []).filter(
     (ans) => typeof ans === 'string' && ans.trim().length > 0
@@ -249,10 +269,10 @@ export function PlanReader({
 
   const proseSizeClass =
     fontSize === 'xlarge'
-      ? 'text-[17px] sm:text-lg leading-[1.85]'
+      ? 'text-[17.5px] sm:text-[19px] leading-[1.85]'
       : fontSize === 'large'
-        ? 'text-base sm:text-[17px] leading-[1.8]'
-        : 'text-[15px] sm:text-base leading-[1.75]';
+        ? 'text-[16.5px] sm:text-[17.5px] leading-[1.8]'
+        : 'text-[15.5px] sm:text-[16.5px] leading-[1.78]';
 
   const handleRefineSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -287,10 +307,10 @@ export function PlanReader({
   };
 
   return (
-    <section className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 lg:py-12 space-y-6 sm:space-y-8">
+    <section className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-8 lg:py-10 space-y-5 sm:space-y-7">
       {/* Plan Header */}
-      <div className="border-b border-[#E6E0D6] pb-6 flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-        <div className="space-y-2 max-w-2xl">
+      <div className="border-b border-[#E6E0D6] pb-4 sm:pb-6 flex flex-col lg:flex-row lg:items-end justify-between gap-4 sm:gap-6">
+        <div className="space-y-2 max-w-3xl">
           <div className="flex flex-wrap items-center gap-2 text-xs text-[#6B655E]">
             <span>{getFocusLabel(plan.focus)}</span>
             <span aria-hidden="true">·</span>
@@ -301,7 +321,23 @@ export function PlanReader({
             <span className="tabular-nums font-medium text-[#234232]">
               {progress.completedCount} de {progress.totalCount} completados
             </span>
-            {!isAdmin && lockedCount > 0 && (
+            {!canBypassLock && weekStatus === 'expired' ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1 text-[#8C2D19] font-medium">
+                  <Lock className="w-3 h-3" aria-hidden="true" />
+                  Semana finalizada (Bloqueado)
+                </span>
+              </>
+            ) : !canBypassLock && weekStatus === 'upcoming' ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1 text-[#8C6D1F] font-medium">
+                  <Clock className="w-3 h-3" aria-hidden="true" />
+                  Inicia el lunes
+                </span>
+              </>
+            ) : !canBypassLock && lockedCount > 0 ? (
               <>
                 <span aria-hidden="true">·</span>
                 <span className="inline-flex items-center gap-1 text-[#8C2D19] font-medium tabular-nums">
@@ -309,8 +345,8 @@ export function PlanReader({
                   {lockedCount} {lockedCount === 1 ? 'día bloqueado' : 'días bloqueados'}
                 </span>
               </>
-            )}
-            {isAdmin && (
+            ) : null}
+            {canBypassLock && (
               <>
                 <span aria-hidden="true">·</span>
                 <span className={`font-semibold ${plan.published ? 'text-[#234232]' : 'text-[#8C6D1F]'}`}>
@@ -319,7 +355,7 @@ export function PlanReader({
               </>
             )}
           </div>
-          <h1 className="font-editorial text-3xl sm:text-4xl font-medium text-[#1C1917] leading-tight">
+          <h1 className="font-editorial text-2xl sm:text-4xl font-medium text-[#1C1917] leading-tight">
             {plan.title}
           </h1>
           {plan.subtitle && (
@@ -341,7 +377,7 @@ export function PlanReader({
             </span>
           </button>
 
-          {isAdmin && onTogglePublished && (
+          {canEditThisPlan && onTogglePublished && (
             <button
               type="button"
               disabled={isTogglingPublish}
@@ -382,11 +418,11 @@ export function PlanReader({
           />
         </div>
 
-        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 sm:gap-2">
           {plan.days.map((day) => {
             const isSelected = !allDaysLocked && day.dayNumber === activeDay.dayNumber;
-            const locked = isDevotionalDayLocked(day, { isAdmin, now });
-            const isToday = day.dayNumber === currentWeekday;
+            const locked = isDevotionalDayLocked(day, lockOptions);
+            const isToday = weekStatus === 'active' && day.dayNumber === currentWeekday;
             const weekdayLabel = getDevotionalWeekdayName(day.dayNumber);
 
             return (
@@ -401,7 +437,7 @@ export function PlanReader({
                   setShowRefine(false);
                 }}
                 aria-current={isSelected ? 'step' : undefined}
-                className={`min-w-0 min-h-[54px] px-2.5 py-2 rounded-xl border text-left transition-all active:scale-[0.97] flex flex-col justify-between gap-1 ${
+                className={`min-w-0 min-h-[50px] px-2 py-1.5 sm:px-2.5 sm:py-2 rounded-xl border text-left transition-all active:scale-[0.97] flex flex-col justify-between gap-0.5 sm:gap-1 ${
                   locked
                     ? 'bg-[#F3EFE6]/70 border-[#E6E0D6] text-[#8C847A] opacity-65 cursor-not-allowed'
                     : isSelected
@@ -443,9 +479,9 @@ export function PlanReader({
       </div>
 
       {/* 2-Column Workspace: Desktop Rail + Interactive Reading Canvas */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-start">
         {/* Left Desktop Day Index Rail */}
-        <aside className="hidden lg:block lg:col-span-4 space-y-3 lg:sticky lg:top-20" aria-label="Días del devocional semanal">
+        <aside className="hidden lg:block lg:col-span-3 space-y-3 lg:sticky lg:top-20" aria-label="Días del devocional semanal">
           <div className="flex items-center justify-between text-xs text-[#6B655E] px-1">
             <span>Tu avance semanal</span>
             <span className="tabular-nums font-semibold text-[#234232]">{progress.percentage}%</span>
@@ -459,19 +495,19 @@ export function PlanReader({
             />
           </div>
 
-          {!isAdmin && (
+          {!canBypassLock && (
             <p className="text-[11px] text-[#6B655E] px-1 leading-relaxed">
-              Cada día corresponde a su día de la semana (Lunes–Sábado). Si un día pasa sin completarse, se bloquea automáticamente.
+              Cada día corresponde a su día de la semana (Lunes–Sábado). Al terminar el Día 6, el devocional semanal se bloquea automáticamente para todo el grupo.
             </p>
           )}
 
           <div className="grid grid-cols-1 gap-2 pt-1">
             {plan.days.map((day) => {
               const isSelected = !allDaysLocked && day.dayNumber === activeDay.dayNumber;
-              const locked = isDevotionalDayLocked(day, { isAdmin, now });
-              const isToday = day.dayNumber === currentWeekday;
+              const locked = isDevotionalDayLocked(day, lockOptions);
+              const isToday = weekStatus === 'active' && day.dayNumber === currentWeekday;
               const weekdayLabel = getDevotionalWeekdayName(day.dayNumber);
-              const wouldBeLockedForMembers = isAdmin && !day.completed && day.dayNumber < currentWeekday;
+              const wouldBeLockedForMembers = canBypassLock && !day.completed && day.dayNumber < currentWeekday;
 
               return (
                 <motion.button
@@ -560,30 +596,61 @@ export function PlanReader({
         {/* Right Reading Canvas */}
         <article
           ref={articleRef}
-          className="lg:col-span-8 min-w-0 bg-white border border-[#E6E0D6] rounded-2xl overflow-x-clip shadow-2xs"
+          className="lg:col-span-9 min-w-0 bg-white border border-[#E6E0D6] rounded-2xl overflow-x-clip shadow-2xs"
         >
           {allDaysLocked || activeDayIsLocked ? (
-            <div className="p-8 sm:p-12 text-center space-y-5">
-              <div className="mx-auto w-14 h-14 rounded-2xl bg-[#FDF3F0] text-[#8C2D19] flex items-center justify-center">
-                <Lock className="w-7 h-7" aria-hidden="true" />
+            <div className="p-6 sm:p-12 text-center space-y-5">
+              <div className={`mx-auto w-14 h-14 rounded-2xl flex items-center justify-center ${
+                weekStatus === 'upcoming'
+                  ? 'bg-[#FAF4E6] text-[#8C6D1F]'
+                  : 'bg-[#FDF3F0] text-[#8C2D19]'
+              }`}>
+                {weekStatus === 'upcoming' ? (
+                  <Clock className="w-7 h-7" aria-hidden="true" />
+                ) : (
+                  <Lock className="w-7 h-7" aria-hidden="true" />
+                )}
               </div>
-              <div className="space-y-2 max-w-md mx-auto">
+              <div className="space-y-2 max-w-lg mx-auto">
                 <h2 className="font-editorial text-2xl sm:text-3xl font-medium text-[#1C1917]">
-                  {allDaysLocked
-                    ? 'Los devocionales anteriores ya se bloquearon'
-                    : `${activeDay.dayLabel} (${getDevotionalWeekdayName(activeDay.dayNumber)}) bloqueado`}
+                  {weekStatus === 'expired'
+                    ? 'Devocional semanal bloqueado al término del Día 6'
+                    : weekStatus === 'upcoming'
+                      ? 'Este devocional inicia el lunes (Día 1)'
+                      : allDaysLocked
+                        ? 'Los devocionales anteriores ya se bloquearon'
+                        : `${activeDay.dayLabel} (${getDevotionalWeekdayName(activeDay.dayNumber)}) bloqueado`}
                 </h2>
                 <p className="text-sm text-[#57534E] leading-relaxed">
-                  {allDaysLocked
-                    ? 'Los días de esta semana pasaron sin completarse y se bloquearon automáticamente para mantener el ritmo diario del grupo.'
-                    : 'Este devocional se bloqueó automáticamente porque no se completó en su día correspondiente.'}
+                  {weekStatus === 'expired'
+                    ? isAreaLeader
+                      ? 'La semana de este devocional finalizó al término del sábado (Día 6), por lo que quedó bloqueado para ti y tu grupo. Elige un nuevo devocional para la nueva semana.'
+                      : 'Este devocional llegó al término del Día 6 y se bloqueó automáticamente para tu grupo. Cuando tu encargado seleccione el nuevo devocional semanal, aparecerá aquí.'
+                    : weekStatus === 'upcoming'
+                      ? 'El encargado ya dejó elegido este devocional para la próxima semana. Estará disponible a partir del lunes.'
+                      : allDaysLocked
+                        ? 'Los días de esta semana pasaron sin completarse y se bloquearon automáticamente para mantener el ritmo diario del grupo.'
+                        : 'Este devocional se bloqueó automáticamente porque no se completó en su día correspondiente.'}
                 </p>
               </div>
-              <div className="pt-2">
+              <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+                {weekStatus === 'expired' && isAreaLeader && onOpenAreaSelection && (
+                  <button
+                    type="button"
+                    onClick={onOpenAreaSelection}
+                    className="px-5 py-2.5 min-h-[44px] text-sm font-medium bg-[#234232] text-white rounded-lg hover:bg-[#1A3326] transition-colors"
+                  >
+                    Elegir nuevo devocional
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onFallbackAction}
-                  className="px-5 py-2.5 min-h-[44px] text-sm font-medium bg-[#234232] text-white rounded-lg hover:bg-[#1A3326] transition-colors"
+                  className={`px-5 py-2.5 min-h-[44px] text-sm font-medium rounded-lg transition-colors ${
+                    weekStatus === 'expired' && isAreaLeader && onOpenAreaSelection
+                      ? 'border border-[#D8D0C3] bg-white text-[#1C1917] hover:bg-[#F3EFE6]'
+                      : 'bg-[#234232] text-white hover:bg-[#1A3326]'
+                  }`}
                 >
                   Volver a Devocionales
                 </button>
@@ -599,7 +666,7 @@ export function PlanReader({
                     style={{ width: `${scrollPercent}%` }}
                   />
                 </div>
-                <div className="px-4 sm:px-8 lg:px-10 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="px-3.5 sm:px-8 lg:px-10 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                   {/* Interactive Quick Section Chips */}
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
@@ -708,7 +775,7 @@ export function PlanReader({
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -8 }}
                   transition={{ duration: 0.22, ease: 'easeOut' }}
-                  className="p-4 sm:p-8 lg:p-10 space-y-7 sm:space-y-8"
+                  className="p-4 sm:p-8 lg:p-10 space-y-6 sm:space-y-8"
                 >
                   {/* Day Top Bar */}
                   <div className="flex flex-wrap items-start justify-between gap-4">
@@ -757,7 +824,7 @@ export function PlanReader({
                             <span>Editor completo</span>
                           </button>
                         )}
-                        {onRefineDayWithAI && (
+                        {isAdmin && !isPastor && onRefineDayWithAI && (
                           <button
                             type="button"
                             onClick={() => setShowRefine((v) => !v)}
@@ -779,8 +846,8 @@ export function PlanReader({
                     )}
                   </div>
 
-                  {/* Inline AI Refine Form (Admin only) */}
-                  {canEditContent && showRefine && (
+                  {/* Inline AI Refine Form (Admin only, never Pastor) */}
+                  {canEditContent && isAdmin && !isPastor && showRefine && (
                     <form
                       onSubmit={handleRefineSubmit}
                       className="bg-[#FAF8F4] border border-[#E6E0D6] rounded-lg p-4 space-y-3"
@@ -818,7 +885,7 @@ export function PlanReader({
                   {/* Key Verse Block with Personal Highlight Controls */}
                   <div className="border-y border-[#E6E0D6] py-6 space-y-4">
                     <div
-                      className={`rounded-xl transition-colors px-5 py-4 ${
+                      className={`rounded-xl transition-colors px-4 sm:px-6 py-4 sm:py-5 ${
                         activeDay.highlighted ? toneConfig.bg : 'bg-[#FAF8F4]'
                       }`}
                     >
@@ -851,7 +918,7 @@ export function PlanReader({
                         </div>
                       ) : (
                         <blockquote className="space-y-2">
-                          <p className="font-editorial italic text-xl sm:text-2xl text-[#1C1917] leading-relaxed">
+                          <p className="font-editorial italic text-lg sm:text-2xl text-[#1C1917] leading-relaxed">
                             “{activeDay.keyVerseText}”
                           </p>
                           <footer className="text-xs font-medium tracking-wide text-[#57534E]">
@@ -935,7 +1002,7 @@ export function PlanReader({
 
                   {/* Historical & Biblical Context */}
                   {(activeDay.passageContext || (canEditContent && editingDay)) && (
-                    <div className="space-y-2.5 max-w-prose">
+                    <div className="space-y-2.5 max-w-3xl">
                       <h3 className="text-xs font-semibold text-[#6B655E] uppercase tracking-wider">
                         Contexto histórico y bíblico
                       </h3>
@@ -954,7 +1021,7 @@ export function PlanReader({
                           className="w-full px-3.5 py-2.5 text-sm leading-relaxed bg-[#FAF8F4] border border-[#D8D0C3] rounded-lg"
                         />
                       ) : (
-                        <p className="text-sm sm:text-[15px] text-[#44403C] leading-[1.7] bg-[#FAF8F4] rounded-xl px-4 py-3.5 border border-[#EFEAE0]">
+                        <p className="text-[15px] sm:text-base text-[#44403C] leading-[1.72] bg-[#FAF8F4] rounded-xl px-4 sm:px-5 py-3.5 border border-[#EFEAE0]">
                           {activeDay.passageContext}
                         </p>
                       )}
@@ -962,7 +1029,7 @@ export function PlanReader({
                   )}
 
                   {/* Main Reflection Prose */}
-                  <div ref={reflectionSectionRef} className="space-y-4 max-w-prose scroll-mt-32">
+                  <div ref={reflectionSectionRef} className="space-y-4 max-w-3xl scroll-mt-32">
                     <h3 className="text-xs font-semibold text-[#6B655E] uppercase tracking-wider">
                       Reflexión
                     </h3>
@@ -988,11 +1055,11 @@ export function PlanReader({
 
                   {/* Complementary Cross References */}
                   {activeDay.crossReferences && activeDay.crossReferences.length > 0 && (
-                    <div className="space-y-2.5 max-w-prose border-t border-[#F0ECE4] pt-5">
+                    <div className="space-y-2.5 max-w-3xl border-t border-[#F0ECE4] pt-5">
                       <h3 className="text-xs font-semibold text-[#6B655E] uppercase tracking-wider">
                         Pasajes complementarios
                       </h3>
-                      <ul className="space-y-1.5 text-sm text-[#44403C]">
+                      <ul className="space-y-1.5 text-sm sm:text-[15px] text-[#44403C]">
                         {activeDay.crossReferences.map((ref, idx) => (
                           <li key={idx} className="flex items-start gap-2.5">
                             <span aria-hidden="true" className="text-[#8C847A] mt-0.5">
@@ -1007,7 +1074,7 @@ export function PlanReader({
 
                   {/* 3 Reflection Questions with Private Answer Spaces */}
                   {activeDay.questions.length > 0 && (
-                    <div ref={meditationSectionRef} className="space-y-4 pt-2 max-w-prose scroll-mt-32">
+                    <div ref={meditationSectionRef} className="space-y-4 pt-2 max-w-3xl scroll-mt-32">
                       <div className="space-y-1">
                         <div className="flex items-center justify-between gap-2">
                           <h3 className="text-xs font-semibold text-[#6B655E] uppercase tracking-wider">
@@ -1018,9 +1085,9 @@ export function PlanReader({
                           </span>
                         </div>
                         <p className="text-xs text-[#8C847A]">
-                          {isAdmin
-                            ? 'Solo tú como administrador y cada miembro pueden ver estas respuestas (los encargados de grupo no tienen acceso).'
-                            : 'Tus respuestas se mantienen privadas frente a otros miembros y encargados; solo tú y el administrador pueden verlas.'}
+                          {isAdmin && !isPastor
+                            ? 'Solo tú como administrador y cada miembro pueden ver estas respuestas (los encargados y pastores no tienen acceso).'
+                            : 'Tus respuestas se mantienen privadas frente a otros miembros, encargados y pastores; solo tú y el administrador pueden verlas.'}
                         </p>
                       </div>
                       <ol className="space-y-4 text-sm sm:text-[15px] text-[#292524]">
@@ -1043,14 +1110,14 @@ export function PlanReader({
                           return (
                             <li
                               key={idx}
-                              className={`border rounded-xl p-4 space-y-2.5 transition-colors ${
+                              className={`border rounded-xl p-3.5 sm:p-5 space-y-2.5 transition-colors ${
                                 hasAnswer
                                   ? 'bg-[#F6FAF7] border-[#C3D7C7]'
                                   : 'bg-[#FAF8F4] border-[#E6E0D6]'
                               }`}
                             >
                               <div className="flex items-center justify-between gap-3">
-                                <div className="flex items-start gap-3">
+                                <div className="flex items-start gap-2.5 sm:gap-3">
                                   <span className="font-semibold text-[#234232] tabular-nums shrink-0 mt-0.5">
                                     0{idx + 1}.
                                   </span>
@@ -1063,7 +1130,7 @@ export function PlanReader({
                                   </span>
                                 )}
                               </div>
-                              <div className="pl-6 space-y-1">
+                              <div className="pl-0 sm:pl-6 space-y-1">
                                 <textarea
                                   value={currentAnswer}
                                   onChange={(e) => {
@@ -1104,7 +1171,7 @@ export function PlanReader({
                           onUpdateDayProgress(activeDay.dayNumber, { quizAnswers: nextQuizAnswers });
                         }}
                       />
-                      {isAdmin && activeDay.comprehensionQuiz.length < 5 && onRepairPlanQuizzes && (
+                      {isAdmin && !isPastor && activeDay.comprehensionQuiz.length < 5 && onRepairPlanQuizzes && (
                         <div className="flex flex-wrap items-center justify-between gap-2 bg-[#FAF8F4] border border-[#E6E0D6] rounded-xl px-4 py-3 text-xs text-[#57534E]">
                           <span>
                             Este día tiene {activeDay.comprehensionQuiz.length} de 5 preguntas de comprensión.
@@ -1122,7 +1189,7 @@ export function PlanReader({
                       )}
                     </div>
                   ) : (
-                    isAdmin && onRepairPlanQuizzes && (
+                    isAdmin && !isPastor && onRepairPlanQuizzes && (
                       <div
                         ref={quizSectionRef}
                         className="scroll-mt-32 rounded-xl border border-dashed border-[#D8D0C3] bg-[#FAF8F4] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"

@@ -1,8 +1,14 @@
+import { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   BookOpen,
   Bookmark,
+  Check,
+  ChevronDown,
   Compass,
+  Eye,
+  FilePlus2,
+  FolderTree,
   Library,
   LogOut,
   Settings,
@@ -10,14 +16,18 @@ import {
   Users,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import type { AppTab } from '../types/devotional';
+import type { AdminPreviewRole, AppTab } from '../types/devotional';
 
 interface TopNavProps {
   activeTab: AppTab;
   onSelectTab: (tab: AppTab) => void;
   isAuthenticated: boolean;
   isAdmin: boolean;
+  isPastor?: boolean;
   isAreaLeader: boolean;
+  canPreviewRoles?: boolean;
+  previewRole?: AdminPreviewRole | null;
+  onSelectPreviewRole?: (role: AdminPreviewRole | null) => void;
   userDisplayLabel: string | null;
   authReady: boolean;
   onSignIn: () => void;
@@ -40,6 +50,14 @@ const ADMIN_NAV_ITEMS: NavItem[] = [
   { id: 'reminders', label: 'Recordatorios', mobileLabel: 'Avisos', icon: Bell },
 ];
 
+const PASTOR_NAV_ITEMS: NavItem[] = [
+  { id: 'create', label: 'Crear plantilla', mobileLabel: 'Plantilla', icon: FilePlus2 },
+  { id: 'library', label: 'Devocionales', mobileLabel: 'Planes', icon: Library },
+  { id: 'members', label: 'Miembros', mobileLabel: 'Avance', icon: Users },
+  { id: 'areas', label: 'Áreas', mobileLabel: 'Áreas', icon: FolderTree },
+  { id: 'settings', label: 'Configuración', mobileLabel: 'Ajustes', icon: Settings },
+];
+
 const AREA_LEADER_NAV_ITEMS: NavItem[] = [
   { id: 'library', label: 'Devocional del área', mobileLabel: 'Equipo', icon: Library },
   { id: 'area-selection', label: 'Elegir devocional', mobileLabel: 'Elegir', icon: Compass },
@@ -56,31 +74,80 @@ const MEMBER_NAV_ITEMS: NavItem[] = [
   { id: 'settings', label: 'Configuración', mobileLabel: 'Ajustes', icon: Settings },
 ];
 
+const PREVIEW_OPTIONS: Array<{
+  id: AdminPreviewRole | null;
+  label: string;
+  desc: string;
+}> = [
+  { id: null, label: 'Administrador (real)', desc: 'Vista completa con IA, ajustes y meditación' },
+  { id: 'pastor', label: 'Pastor', desc: 'Plantilla manual sin IA, áreas y comprensión' },
+  { id: 'leader', label: 'Encargado', desc: 'Elegir devocional y seguimiento de su área' },
+  { id: 'member', label: 'Miembro', desc: 'Lectura diaria, versículos y bloqueo Día 6' },
+];
+
 export function TopNav({
   activeTab,
   onSelectTab,
   isAuthenticated,
   isAdmin,
+  isPastor = false,
   isAreaLeader,
+  canPreviewRoles = false,
+  previewRole = null,
+  onSelectPreviewRole,
   userDisplayLabel,
   authReady,
   onSignIn,
   onSignOut,
 }: TopNavProps) {
+  const [previewMenuOpen, setPreviewMenuOpen] = useState(false);
+  const previewMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!previewMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (previewMenuRef.current && !previewMenuRef.current.contains(event.target as Node)) {
+        setPreviewMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setPreviewMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [previewMenuOpen]);
+
   const navItems = isAuthenticated
     ? isAdmin
       ? ADMIN_NAV_ITEMS
-      : isAreaLeader
-        ? AREA_LEADER_NAV_ITEMS
-        : MEMBER_NAV_ITEMS
+      : isPastor
+        ? PASTOR_NAV_ITEMS
+        : isAreaLeader
+          ? AREA_LEADER_NAV_ITEMS
+          : MEMBER_NAV_ITEMS
     : [];
-  const defaultTab: AppTab = isAdmin ? 'create' : 'library';
-  const showMobileDock = navItems.length > 0 && activeTab !== 'editor';
+  const defaultTab: AppTab = isAdmin || isPastor ? 'create' : 'library';
+  const showMobileDock =
+    navItems.length > 0 && activeTab !== 'editor' && !(isPastor && activeTab === 'create');
+  const activePreviewLabel =
+    previewRole === 'pastor'
+      ? 'Pastor'
+      : previewRole === 'leader'
+        ? 'Encargado'
+        : previewRole === 'member'
+          ? 'Miembro'
+          : null;
 
   return (
     <>
       <header className="sticky top-0 z-30 border-b border-[#E6E0D6] bg-[#FAF8F4]/95 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-4 sm:gap-6">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-3 sm:gap-5">
           {/* Zone 1: Brand Wordmark + subtle role label */}
           <div className="flex items-baseline gap-2.5 shrink-0 min-w-0">
             <button
@@ -92,7 +159,7 @@ export function TopNav({
             </button>
             {isAuthenticated && (
               <span className="text-[11px] sm:text-xs text-[#6B655E] whitespace-nowrap">
-                {isAdmin ? 'Admin' : isAreaLeader ? 'Encargado' : 'Miembro'}
+                {isAdmin ? 'Admin' : isPastor ? 'Pastor' : isAreaLeader ? 'Encargado' : 'Miembro'}
               </span>
             )}
           </div>
@@ -101,7 +168,7 @@ export function TopNav({
           {navItems.length > 0 && (
             <nav
               aria-label="Navegación principal"
-              className="hidden md:flex items-center gap-5 lg:gap-6 text-sm"
+              className="hidden md:flex items-center gap-4 lg:gap-6 text-sm"
             >
               {navItems.map((item) => {
                 const isActive =
@@ -132,8 +199,70 @@ export function TopNav({
             </nav>
           )}
 
-          {/* Zone 3: Single auth action */}
+          {/* Zone 3: Admin role preview switcher + auth action */}
           <div className="flex items-center gap-2 shrink-0">
+            {isAuthenticated && canPreviewRoles && onSelectPreviewRole && (
+              <div className="relative" ref={previewMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setPreviewMenuOpen((open) => !open)}
+                  aria-haspopup="menu"
+                  aria-expanded={previewMenuOpen}
+                  title="Probar vista como Pastor, Encargado o Miembro"
+                  className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[40px] text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                    previewRole
+                      ? 'bg-[#ECF2ED] border-[#234232] text-[#234232]'
+                      : 'bg-white border-[#D8D0C3] text-[#1C1917] hover:bg-[#F2EDE4]'
+                  }`}
+                >
+                  <Eye className="w-3.5 h-3.5 text-[#234232] shrink-0" aria-hidden="true" />
+                  <span className="hidden sm:inline">
+                    {activePreviewLabel ? `Prueba: ${activePreviewLabel}` : 'Probar vista'}
+                  </span>
+                  <ChevronDown className="w-3.5 h-3.5 text-[#6B655E] shrink-0" aria-hidden="true" />
+                </button>
+
+                {previewMenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Seleccionar vista de prueba"
+                    className="absolute right-0 mt-2 w-72 bg-white border border-[#E6E0D6] rounded-xl shadow-xl py-1.5 z-50"
+                  >
+                    <div className="px-3.5 py-2 border-b border-[#F0EBE1]">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B655E]">
+                        Probar sistema como
+                      </p>
+                    </div>
+                    {PREVIEW_OPTIONS.map((option) => {
+                      const selected = previewRole === option.id;
+                      return (
+                        <button
+                          key={option.id ?? 'admin'}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={selected}
+                          onClick={() => {
+                            setPreviewMenuOpen(false);
+                            onSelectPreviewRole(option.id);
+                          }}
+                          className={`w-full px-3.5 py-2.5 text-left flex items-start justify-between gap-2 transition-colors ${
+                            selected ? 'bg-[#F4F8F5]' : 'hover:bg-[#FAF8F4]'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-[#1C1917]">{option.label}</p>
+                            <p className="text-[11px] text-[#6B655E] leading-snug">{option.desc}</p>
+                          </div>
+                          {selected && (
+                            <Check className="w-4 h-4 text-[#234232] shrink-0 mt-0.5" aria-hidden="true" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
             {isAuthenticated && isAreaLeader && (
               <button
                 type="button"

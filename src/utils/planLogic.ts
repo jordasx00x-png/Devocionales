@@ -1,4 +1,5 @@
 import type {
+  ChurchArea,
   ComprehensionQuestion,
   DevotionalDay,
   DevotionalPlan,
@@ -834,21 +835,107 @@ export function getDevotionalWeekdayName(dayNumber: number): string {
   return DEVOTIONAL_WEEKDAY_NAMES[dayNumber - 1] || `Día ${dayNumber}`;
 }
 
+export function formatLocalDateKey(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function getWeekMondayDateKey(date: Date = new Date()): string {
+  const daysSinceMonday = (date.getDay() + 6) % 7; // Mon=0 ... Sat=5, Sun=6
+  const monday = new Date(date.getFullYear(), date.getMonth(), date.getDate() - daysSinceMonday);
+  return formatLocalDateKey(monday);
+}
+
+/**
+ * Returns the Monday YYYY-MM-DD key for a devotional assignment made at `date`.
+ * Assignments made Mon–Sat apply to the current Mon–Sat week.
+ * Assignments made on Sunday (after Day 6 ended) apply to the upcoming week starting tomorrow Monday.
+ */
+export function getAssignableWeekMondayKey(date: Date = new Date()): string {
+  if (date.getDay() === 0) {
+    const nextMonday = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1);
+    return formatLocalDateKey(nextMonday);
+  }
+  return getWeekMondayDateKey(date);
+}
+
+export function getEffectiveAreaAssignedWeekStart(
+  area: Pick<ChurchArea, 'assignedDevotionalId' | 'assignedWeekStart' | 'updatedAtIso' | 'createdAtIso'> | null | undefined
+): string {
+  if (!area || !area.assignedDevotionalId) return '';
+  const explicit = typeof area.assignedWeekStart === 'string' ? area.assignedWeekStart.trim() : '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(explicit)) {
+    return explicit;
+  }
+  const fallbackIso = area.updatedAtIso || area.createdAtIso;
+  if (!fallbackIso) return '';
+  const parsed = new Date(fallbackIso);
+  if (!Number.isFinite(parsed.getTime())) return '';
+  return getAssignableWeekMondayKey(parsed);
+}
+
+export type GroupDevotionalWeekStatus = 'active' | 'expired' | 'upcoming';
+
+export function getGroupDevotionalWeekStatus(
+  assignedWeekStart?: string,
+  now: Date = new Date()
+): GroupDevotionalWeekStatus {
+  const weekStart = typeof assignedWeekStart === 'string' ? assignedWeekStart.trim() : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(weekStart)) {
+    return 'active';
+  }
+  const currentWeekMonday = getWeekMondayDateKey(now);
+  const currentWeekday = getCurrentDevotionalWeekdayIndex(now);
+  if (weekStart < currentWeekMonday) {
+    return 'expired';
+  }
+  if (weekStart === currentWeekMonday && currentWeekday > 6) {
+    return 'expired';
+  }
+  if (weekStart > currentWeekMonday) {
+    return 'upcoming';
+  }
+  return 'active';
+}
+
+export function isAreaDevotionalExpired(
+  area: Pick<ChurchArea, 'assignedDevotionalId' | 'assignedWeekStart' | 'updatedAtIso' | 'createdAtIso'> | null | undefined,
+  now: Date = new Date()
+): boolean {
+  if (!area || !area.assignedDevotionalId) return false;
+  const weekStart = getEffectiveAreaAssignedWeekStart(area);
+  return getGroupDevotionalWeekStatus(weekStart, now) === 'expired';
+}
+
+export interface DevotionalLockOptions {
+  isAdmin?: boolean;
+  now?: Date;
+  assignedWeekStart?: string;
+}
+
 export function isDevotionalDayLocked(
   day: Pick<DevotionalDay, 'dayNumber' | 'completed'>,
-  options: { isAdmin?: boolean; now?: Date } = {}
+  options: DevotionalLockOptions = {}
 ): boolean {
   if (options.isAdmin) return false;
+  const now = options.now ?? new Date();
+  const weekStatus = getGroupDevotionalWeekStatus(options.assignedWeekStart, now);
+  if (weekStatus === 'expired' || weekStatus === 'upcoming') {
+    return true;
+  }
   if (day.completed) return false;
-  const currentWeekday = getCurrentDevotionalWeekdayIndex(options.now);
+  const currentWeekday = getCurrentDevotionalWeekdayIndex(now);
   return day.dayNumber < currentWeekday;
 }
 
 export function getFirstAccessibleDay(
   plan: DevotionalPlan,
-  options: { isAdmin?: boolean; now?: Date } = {}
+  options: DevotionalLockOptions = {}
 ): DevotionalDay {
-  const currentWeekday = getCurrentDevotionalWeekdayIndex(options.now);
+  const now = options.now ?? new Date();
+  const currentWeekday = getCurrentDevotionalWeekdayIndex(now);
   const todayDay = plan.days.find(
     (d) => d.dayNumber === currentWeekday && !isDevotionalDayLocked(d, options)
   );
@@ -859,3 +946,87 @@ export function getFirstAccessibleDay(
   if (nextUnlockedPending) return nextUnlockedPending;
   return plan.days.find((d) => !isDevotionalDayLocked(d, options)) || plan.days[0];
 }
+
+export interface BlankPastorTemplateInput {
+  title?: string;
+  subtitle?: string;
+  theme?: string;
+  focus?: PlanFocus;
+  estimatedMinutes?: number;
+  bibleVersion?: string;
+  weeklySummary?: string;
+  quizCountPerDay?: number;
+}
+
+export function createBlankPastorTemplatePlan(
+  ownerId: string,
+  authorName: string,
+  input: BlankPastorTemplateInput = {}
+): DevotionalPlan {
+  const quizCount = Math.min(5, Math.max(1, Math.round(input.quizCountPerDay ?? 3)));
+  const rawMinutes = Number(input.estimatedMinutes ?? 15);
+  const estimatedMinutes = Number.isFinite(rawMinutes)
+    ? Math.min(60, Math.max(5, Math.round(rawMinutes)))
+    : 15;
+  const focus: PlanFocus =
+    input.focus === 'estudio' || input.focus === 'grupo' || input.focus === 'devocional'
+      ? input.focus
+      : 'devocional';
+
+  const days: DevotionalDay[] = Array.from({ length: 6 }, (_, idx) => {
+    const dayNumber = idx + 1;
+    const comprehensionQuiz: ComprehensionQuestion[] = Array.from({ length: quizCount }, () => ({
+      question: '',
+      options: ['', '', '', ''],
+      correctIndex: 0,
+      explanation: '',
+    }));
+
+    return {
+      dayNumber,
+      dayLabel: `Día ${dayNumber}`,
+      title: '',
+      keyVerseRef: '',
+      keyVerseText: '',
+      passageRef: '',
+      passageContext: '',
+      crossReferences: [],
+      reflection: '',
+      questions: [...STANDARD_MEDITATION_QUESTIONS],
+      comprehensionQuiz,
+      prayer: '',
+      actionStep: '',
+      completed: false,
+      completedAt: '',
+      highlighted: false,
+      highlightTone: 'amber',
+      personalNote: '',
+      quizAnswers: Array.from({ length: quizCount }, () => -1),
+      quizAnsweredAt: [],
+      reflectionCompleted: false,
+      reflectionCompletedAt: '',
+      reflectionAnswers: [],
+    };
+  });
+
+  return {
+    id: generateSafeId('plan'),
+    ownerId: sanitizeId(ownerId, 'pastor'),
+    authorName: clampText(authorName, 80, 'Pastor') || 'Pastor',
+    title: clampText(input.title, BLUEPRINT_LIMITS.titleMax, ''),
+    subtitle: clampText(input.subtitle, BLUEPRINT_LIMITS.subtitleMax, ''),
+    theme: clampText(input.theme, BLUEPRINT_LIMITS.themeMax, ''),
+    focus,
+    estimatedMinutes,
+    bibleVersion:
+      clampText(input.bibleVersion, BLUEPRINT_LIMITS.bibleVersionMax, 'Reina-Valera 1960') ||
+      'Reina-Valera 1960',
+    weeklySummary: clampText(input.weeklySummary, BLUEPRINT_LIMITS.weeklySummaryMax, ''),
+    published: false,
+    days,
+    reminder: normalizeReminder(),
+    shareId: '',
+    isLocalOnly: true,
+  };
+}
+

@@ -325,6 +325,12 @@
           "type": "string",
           "maxLength": 128
         },
+        "assignedWeekStart": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$",
+          "description": "Monday YYYY-MM-DD calendar key for the active weekly devotional assignment."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -335,26 +341,57 @@
         }
       },
       "required": ["id", "name", "leaderUid", "createdAt", "updatedAt"]
+    },
+    "PastorRecord": {
+      "title": "PastorRecord",
+      "description": "Church pastor role record managed by the administrator, outside any church area or area-leader assignment.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/admins/{uid}": {
       "description": "Admin role marker documents (read-only lookup; bootstrapped via admin email jordasx00x@gmail.com)."
     },
+    "/pastors/{uid}": {
+      "schema": { "$ref": "#/entities/PastorRecord" },
+      "description": "Pastor role records (separate from church areas; can read areas, members, progress/comprehension, weekly reports, and author manual devotionals without AI)."
+    },
     "/churchAreas/{areaId}": {
       "schema": { "$ref": "#/entities/ChurchArea" },
-      "description": "Church areas/groups with an assigned area leader and weekly devotional selection."
+      "description": "Church areas/groups with an assigned area leader and weekly devotional selection (readable by admin, pastors, and area members)."
     },
     "/removedMembers/{uid}": {
       "description": "Blocked/removed member UIDs maintained by the admin."
     },
     "/members/{uid}": {
       "schema": { "$ref": "#/entities/GroupMember" },
-      "description": "Church group member roster (listable by admin or area leader; members can only read their own record)."
+      "description": "Church group member roster (listable by admin, pastors, or area leader; members can only read their own record)."
     },
     "/groupDevotionals/{planId}": {
       "schema": { "$ref": "#/entities/GroupDevotional" },
-      "description": "Weekly devotionals authored by the admin. Active members may read published devotionals only; writes restricted strictly to admin."
+      "description": "Weekly devotionals authored by the admin or manually by pastors. Active members may read published devotionals only; pastors may manage their own manual devotionals."
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
@@ -362,11 +399,11 @@
     },
     "/users/{userId}/progress/{planId}": {
       "schema": { "$ref": "#/entities/MemberPlanProgress" },
-      "description": "Member devotional completions, highlights, reminders, and comprehension quiz answers (readable by owner, area leader, and admin for compliance)."
+      "description": "Member devotional completions, highlights, reminders, and comprehension quiz answers (readable by owner, area leader, pastors, and admin for compliance)."
     },
     "/users/{userId}/privateReflections/{planId}": {
       "schema": { "$ref": "#/entities/MemberPrivateReflections" },
-      "description": "Personal answers to meditation questions. Readable by the owner and Admin; strictly denied to area leaders (encargados) and all other members."
+      "description": "Personal answers to meditation questions. Readable by the owner and Admin only; strictly denied to pastors, area leaders (encargados), and all other members."
     },
     "/users/{userId}/verses/{verseId}": {
       "schema": { "$ref": "#/entities/HighlightedVerse" },

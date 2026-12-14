@@ -5,14 +5,20 @@ import {
   buildGroupDevotionalPayload,
   buildSharedPlanPayload,
   calculatePlanProgress,
+  createBlankPastorTemplatePlan,
   extractMemberProgressPayload,
   extractPlanHighlightedVerses,
   formatPlanForShare,
+  getAssignableWeekMondayKey,
   getCurrentDevotionalWeekdayIndex,
+  getEffectiveAreaAssignedWeekStart,
   getFirstAccessibleDay,
+  getGroupDevotionalWeekStatus,
   getNextPendingDay,
   getReminderMinuteKey,
+  getWeekMondayDateKey,
   isAdminEmail,
+  isAreaDevotionalExpired,
   isDevotionalDayLocked,
   mergeGroupDevotionalWithProgress,
   normalizeComprehensionQuiz,
@@ -352,3 +358,106 @@ test('buildGroupDevotionalPayload preserves admin edits to meditation questions 
   assert.equal(payload.days[0].comprehensionQuiz[0].correctIndex, 1);
   assert.equal(payload.days[0].comprehensionQuiz[0].options[1], 'Respuesta B editada');
 });
+
+test('group active devotional locks completely at end of Day 6 and does not restart on Day 1 next week', () => {
+  const mondayLastWeek = new Date(2026, 11, 7, 9, 0, 0); // Mon Dec 7, 2026
+  const saturdayLastWeek = new Date(2026, 11, 12, 23, 30, 0); // Sat Dec 12, 2026 (Day 6)
+  const sundayAfterDay6 = new Date(2026, 11, 13, 0, 5, 0); // Sun Dec 13, 2026 (after Day 6)
+  const mondayNextWeek = new Date(2026, 11, 14, 8, 35, 0); // Mon Dec 14, 2026 (new week)
+
+  const assignedWeekStart = getAssignableWeekMondayKey(mondayLastWeek);
+  assert.equal(assignedWeekStart, '2026-12-07');
+  assert.equal(getWeekMondayDateKey(mondayNextWeek), '2026-12-14');
+
+  // Active on Saturday (Day 6) during the assigned week
+  assert.equal(getGroupDevotionalWeekStatus(assignedWeekStart, saturdayLastWeek), 'active');
+  assert.equal(
+    isDevotionalDayLocked({ dayNumber: 6, completed: false }, { now: saturdayLastWeek, assignedWeekStart }),
+    false
+  );
+
+  // Immediately locked upon reaching end of Day 6 (Sunday) for both completed and uncompleted days
+  assert.equal(getGroupDevotionalWeekStatus(assignedWeekStart, sundayAfterDay6), 'expired');
+  assert.equal(
+    isDevotionalDayLocked({ dayNumber: 1, completed: true }, { now: sundayAfterDay6, assignedWeekStart }),
+    true
+  );
+  assert.equal(
+    isDevotionalDayLocked({ dayNumber: 6, completed: false }, { now: sundayAfterDay6, assignedWeekStart }),
+    true
+  );
+
+  // Next Monday does NOT restart Day 1 for leaders or members
+  assert.equal(getGroupDevotionalWeekStatus(assignedWeekStart, mondayNextWeek), 'expired');
+  assert.equal(
+    isDevotionalDayLocked({ dayNumber: 1, completed: false }, { now: mondayNextWeek, assignedWeekStart }),
+    true
+  );
+  assert.equal(
+    isDevotionalDayLocked({ dayNumber: 1, completed: true }, { now: mondayNextWeek, assignedWeekStart }),
+    true
+  );
+
+  // Admin retains full access
+  assert.equal(
+    isDevotionalDayLocked({ dayNumber: 1, completed: false }, { isAdmin: true, now: mondayNextWeek, assignedWeekStart }),
+    false
+  );
+
+  // Legacy area without explicit assignedWeekStart falls back to updatedAtIso
+  const legacyArea = {
+    assignedDevotionalId: 'plan_123',
+    updatedAtIso: new Date(2026, 11, 8, 12, 0, 0).toISOString(),
+  };
+  assert.equal(getEffectiveAreaAssignedWeekStart(legacyArea), '2026-12-07');
+  assert.equal(isAreaDevotionalExpired(legacyArea, mondayNextWeek), true);
+
+  // Assignment made on Sunday applies to the upcoming Monday week instead of immediately expiring
+  const sundayPrepWeek = getAssignableWeekMondayKey(sundayAfterDay6);
+  assert.equal(sundayPrepWeek, '2026-12-14');
+  assert.equal(getGroupDevotionalWeekStatus(sundayPrepWeek, sundayAfterDay6), 'upcoming');
+  assert.equal(getGroupDevotionalWeekStatus(sundayPrepWeek, mondayNextWeek), 'active');
+  assert.equal(
+    isDevotionalDayLocked({ dayNumber: 1, completed: false }, { now: mondayNextWeek, assignedWeekStart: sundayPrepWeek }),
+    false
+  );
+});
+
+test('createBlankPastorTemplatePlan generates a 6-day empty manual template with requested quiz slots', () => {
+  const plan = createBlankPastorTemplatePlan('pastor_123', 'Pastor Marcos', {
+    title: 'Estudio en Filipenses',
+    subtitle: 'Gozo en toda circunstancia',
+    theme: 'Filipenses 1-4',
+    focus: 'estudio',
+    estimatedMinutes: 20,
+    bibleVersion: 'Reina-Valera 1960',
+    weeklySummary: 'Recorrido semanal escrito manualmente por el pastor.',
+    quizCountPerDay: 4,
+  });
+
+  assert.equal(plan.ownerId, 'pastor_123');
+  assert.equal(plan.authorName, 'Pastor Marcos');
+  assert.equal(plan.published, false);
+  assert.equal(plan.isLocalOnly, true);
+  assert.equal(plan.days.length, 6);
+
+  for (let i = 0; i < plan.days.length; i++) {
+    const day = plan.days[i];
+    assert.equal(day.dayNumber, i + 1);
+    assert.equal(day.title, '');
+    assert.equal(day.passageRef, '');
+    assert.equal(day.keyVerseRef, '');
+    assert.equal(day.keyVerseText, '');
+    assert.equal(day.reflection, '');
+    assert.equal(day.prayer, '');
+    assert.equal(day.actionStep, '');
+    assert.equal(day.comprehensionQuiz.length, 4);
+    for (const q of day.comprehensionQuiz) {
+      assert.equal(q.question, '');
+      assert.deepEqual(q.options, ['', '', '', '']);
+      assert.equal(q.correctIndex, 0);
+      assert.equal(q.explanation, '');
+    }
+  }
+});
+

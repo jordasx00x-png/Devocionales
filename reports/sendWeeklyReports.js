@@ -169,26 +169,32 @@ async function main() {
   });
   const db = getFirestore(app, DATABASE_ID);
 
-  const [memberDocs, areaDocs, devotionalDocs, adminDocs] = await Promise.all([
+  const [memberDocs, areaDocs, devotionalDocs, adminDocs, pastorDocs] = await Promise.all([
     db.collection('members').get(),
     db.collection('churchAreas').get(),
     db.collection('groupDevotionals').get(),
     db.collection('admins').get(),
+    db.collection('pastors').get(),
   ]);
 
+  const pastorUids = new Set(pastorDocs.docs.map((doc) => doc.id));
   const areas = areaDocs.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
   const areaMap = new Map(areas.map((area) => [area.id, area]));
   const planMap = new Map(devotionalDocs.docs.map((doc) => [doc.id, { id: doc.id, ...doc.data() }]));
-  const memberMap = new Map(memberDocs.docs.map((doc) => {
-    const data = doc.data();
-    return [doc.id, {
-      uid: doc.id,
-      displayName: data.displayName || 'Miembro',
-      active: data.active !== false,
-      role: data.role || 'member',
-      areaId: data.areaId || '',
-    }];
-  }));
+  const memberMap = new Map(
+    memberDocs.docs
+      .filter((doc) => !pastorUids.has(doc.id))
+      .map((doc) => {
+        const data = doc.data();
+        return [doc.id, {
+          uid: doc.id,
+          displayName: data.displayName || 'Miembro',
+          active: data.active !== false,
+          role: data.role || 'member',
+          areaId: data.areaId || '',
+        }];
+      })
+  );
 
   const profilePromises = new Map();
   const getProfile = (uid) => {
