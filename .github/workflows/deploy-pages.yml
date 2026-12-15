@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GITHUB_PAGES: 'true'
+      VITE_FIREBASE_VAPID_KEY: ${{ secrets.FIREBASE_WEB_VAPID_KEY }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
