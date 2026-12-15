@@ -1,0 +1,49 @@
+name: Enviar recordatorios push semanales
+
+on:
+  schedule:
+    - cron: '0 15 * * 1,4,5'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-role-push-notifications
+  cancel-in-progress: false
+
+jobs:
+  send-role-notifications:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      - name: Preparar Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Revisar configuración del envío
+        id: push-config
+        shell: bash
+        env:
+          PUSH_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_PUSH_SERVICE_ACCOUNT_JSON }}
+          WEB_VAPID_KEY: ${{ secrets.FIREBASE_WEB_VAPID_KEY }}
+        run: |
+          if [ -z "$PUSH_SERVICE_ACCOUNT" ] || [ -z "$WEB_VAPID_KEY" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Faltan FIREBASE_PUSH_SERVICE_ACCOUNT_JSON o FIREBASE_WEB_VAPID_KEY; se omitió el envío." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Instalar Firebase Admin
+        if: steps.push-config.outputs.configured == 'true'
+        run: npm install --prefix reports --no-audit --no-fund
+
+      - name: Enviar avisos según el rol y el día
+        if: steps.push-config.outputs.configured == 'true'
+        env:
+          FIREBASE_PUSH_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_PUSH_SERVICE_ACCOUNT_JSON }}
+        run: node reports/sendRolePushNotifications.js

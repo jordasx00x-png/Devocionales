@@ -1,9 +1,11 @@
-export type PushPermissionState = 'granted' | 'denied' | 'default' | 'unsupported';
+export type PushPermissionState = 'granted' | 'denied' | 'default' | 'unsupported' | 'setup-required';
 
 export function getNotificationPermission(): PushPermissionState {
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
+  if (Notification.permission === 'denied') return 'denied';
+  if (!import.meta.env.VITE_FIREBASE_VAPID_KEY) return 'setup-required';
   return Notification.permission as PushPermissionState;
 }
 

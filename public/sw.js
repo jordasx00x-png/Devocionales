@@ -1,6 +1,40 @@
-const CACHE_NAME = 'senda-shell-v3';
+const CACHE_NAME = 'senda-shell-v4';
 const APP_BASE = new URL(self.registration.scope).pathname;
 const APP_SHELL = [`${APP_BASE}manifest.webmanifest`, `${APP_BASE}icons/senda.svg`];
+
+try {
+  importScripts(
+    'https://www.gstatic.com/firebasejs/13.4.0/firebase-app-compat.js',
+    'https://www.gstatic.com/firebasejs/13.4.0/firebase-messaging-compat.js'
+  );
+  firebase.initializeApp({
+    apiKey: 'AIzaSyDb6vcC7iWU-_OZrcGS03HxcrksPSNqDps',
+    authDomain: 'gen-lang-client-0096772784.firebaseapp.com',
+    projectId: 'gen-lang-client-0096772784',
+    storageBucket: 'gen-lang-client-0096772784.firebasestorage.app',
+    messagingSenderId: '40362997572',
+    appId: '1:40362997572:web:e2b950682402339c934911',
+  });
+  firebase.messaging().onBackgroundMessage((payload) => {
+    const data = payload.data || {};
+    const targetTab = data.targetTab || 'library';
+    const url = data.url || `${APP_BASE}?view=${encodeURIComponent(targetTab)}`;
+    self.registration.showNotification(data.title || 'Fuego Nuevo', {
+      body: data.body || 'Tienes un aviso semanal.',
+      tag: data.tag || 'fuego-nuevo-weekly',
+      icon: `${APP_BASE}icons/senda.svg`,
+      badge: `${APP_BASE}icons/senda.svg`,
+      data: {
+        url,
+        targetTab,
+        planId: data.planId || null,
+        dayNumber: data.dayNumber ? Number(data.dayNumber) : null,
+      },
+    });
+  });
+} catch (error) {
+  console.error('No se pudo iniciar Firebase Messaging en segundo plano:', error);
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)));

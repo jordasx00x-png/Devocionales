@@ -24,11 +24,11 @@ interface RemindersCenterProps {
 const PERMISSION_LABELS: Record<PushPermissionState, { label: string; detail: string }> = {
   granted: {
     label: 'Notificaciones push activas',
-    detail: 'Recibirás avisos del sistema y recordatorios diarios en este dispositivo.',
+    detail: 'Recibirás avisos semanales aunque la página esté cerrada, si permitiste las notificaciones en este dispositivo.',
   },
   default: {
     label: 'Permiso pendiente',
-    detail: 'Activa las notificaciones push para recibir avisos semanales y tu lectura diaria.',
+    detail: 'Activa las notificaciones para recibir avisos semanales aunque el teléfono esté bloqueado.',
   },
   denied: {
     label: 'Bloqueadas en el navegador',
@@ -37,6 +37,10 @@ const PERMISSION_LABELS: Record<PushPermissionState, { label: string; detail: st
   unsupported: {
     label: 'Sin soporte en este navegador',
     detail: 'Mostraremos los avisos directamente dentro de la aplicación.',
+  },
+  'setup-required': {
+    label: 'Falta configurar el envío al teléfono',
+    detail: 'La página necesita terminar la conexión segura con Firebase antes de poder enviar avisos con la pantalla bloqueada.',
   },
 };
 
@@ -67,9 +71,9 @@ export function RemindersCenter({
 
   const roleScheduleText =
     role === 'admin' || role === 'pastor'
-      ? 'Recibirás un aviso automático 2 días antes de que termine el devocional semanal (desde el jueves) para crear uno o varios nuevos.'
+      ? 'Recibirás un aviso automático cada jueves, dos días antes de terminar la semana, para crear uno o varios devocionales nuevos.'
       : role === 'leader'
-        ? 'Recibirás un aviso automático 1 día antes (viernes previo al cierre y fin de semana previo al lunes) para agregar el devocional de la siguiente semana.'
+        ? 'Recibirás un aviso cada viernes, un día antes de terminar la semana, para elegir el devocional de la próxima semana.'
         : 'Recibirás un aviso automático cada lunes para iniciar el Día 1 del devocional semanal de tu grupo.';
 
   return (
@@ -79,7 +83,7 @@ export function RemindersCenter({
           Notificaciones y recordatorios
         </h1>
         <p className="text-sm text-[#57534E]">
-          Consulta tus avisos semanales automáticos y configura tus recordatorios de lectura diaria.
+          Recibe los avisos semanales en el teléfono y configura tus recordatorios de lectura diaria. En iPhone, instala Fuego Nuevo en la pantalla de inicio y permite las notificaciones.
         </p>
       </div>
 
@@ -94,7 +98,7 @@ export function RemindersCenter({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          {permissionState !== 'granted' && permissionState !== 'unsupported' && (
+          {permissionState !== 'granted' && permissionState !== 'unsupported' && permissionState !== 'setup-required' && (
             <button
               type="button"
               onClick={onRequestPermission}
@@ -185,7 +189,7 @@ export function RemindersCenter({
           <div className="rounded-lg border border-[#EAE5DC] bg-[#FAF8F4] p-3.5 space-y-1">
             <p className="text-xs font-semibold text-[#1C1917]">Encargados de área</p>
             <p className="text-xs text-[#57534E] leading-relaxed">
-              1 día antes (viernes y previo al lunes) para agregar el devocional de la próxima semana.
+              El viernes, para elegir el devocional que su equipo comenzará el lunes.
             </p>
           </div>
           <div className="rounded-lg border border-[#EAE5DC] bg-[#FAF8F4] p-3.5 space-y-1">

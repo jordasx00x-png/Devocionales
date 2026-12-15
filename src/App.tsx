@@ -117,6 +117,7 @@ import { HighlightedVersesView } from './components/HighlightedVersesView';
 import { RemindersCenter } from './components/RemindersCenter';
 import { RoleNotificationBanner } from './components/RoleNotificationBanner';
 import { SettingsView } from './components/SettingsView';
+import { registerDevicePushToken, unregisterDevicePushToken } from './services/pushNotifications';
 import { clearQuizAnswers } from './components/ComprehensionQuiz';
 
 function detectLocalhostDemoRole(): UserRole | null {
@@ -170,7 +171,12 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<AppTab>(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.get('view') === 'reader') return 'reader';
+    const requestedTab = params.get('view');
+    const supportedTabs: AppTab[] = [
+      'create', 'library', 'area-selection', 'areas', 'reader', 'editor',
+      'members', 'settings', 'verses', 'reminders', 'shared',
+    ];
+    if (requestedTab && supportedTabs.includes(requestedTab as AppTab)) return requestedTab as AppTab;
     if (demoRole === 'admin' || demoRole === 'pastor') return 'create';
     return 'library';
   });
@@ -188,6 +194,16 @@ export default function App() {
   const [permissionState, setPermissionState] = useState<PushPermissionState>(() =>
     getNotificationPermission()
   );
+
+  useEffect(() => {
+    if (!authReady || !user?.uid || demoRole || getNotificationPermission() !== 'granted') return;
+    void registerDevicePushToken(user.uid)
+      .then(() => setPermissionState('granted'))
+      .catch((error) => {
+        console.error('Could not register this device for remote push notifications:', error);
+        setPermissionState('setup-required');
+      });
+  }, [authReady, user?.uid, demoRole]);
   const [lastNotificationPreview, setLastNotificationPreview] = useState<{
     title: string;
     body: string;
@@ -784,7 +800,7 @@ export default function App() {
     return base;
   }, [roleWeeklyNotifications, dismissedRoleNotifIds, previewTestNotification]);
 
-  // Automatic role weekly push + toast dispatch (deduplicated per notification ID)
+  // Automatic role in-app notice (deduplicated per notification ID). Remote push is sent by the weekly scheduler.
   useEffect(() => {
     if (!authReady || isLoadingData || !isAuthenticated || memberPaused) return;
     if (roleWeeklyNotifications.length === 0) return;
@@ -811,16 +827,6 @@ export default function App() {
       newlyFired.push(notif.id);
       setLastNotificationPreview({ title: notif.title, body: notif.body });
       showToast(`${notif.title}: ${notif.body}`);
-      if (!isPreviewMode) {
-        void dispatchDevotionalPushNotification({
-          title: notif.title,
-          body: notif.body,
-          planId: notif.targetPlanId || 'default',
-          tag: notif.id,
-          targetTab: notif.targetTab,
-          dayNumber: notif.targetDayNumber,
-        });
-      }
     }
 
     if (!isPreviewMode && newlyFired.length > 0) {
@@ -1134,6 +1140,13 @@ export default function App() {
     if (demoRole) {
       window.location.href = import.meta.env.BASE_URL;
       return;
+    }
+    if (user?.uid && getNotificationPermission() === 'granted') {
+      try {
+        await unregisterDevicePushToken(user.uid);
+      } catch (error) {
+        console.warn('Could not remove this device push token before sign-out:', error);
+      }
     }
     await signOut(auth);
     showToast('Sesión cerrada.');
@@ -1972,11 +1985,26 @@ export default function App() {
 
   const handleRequestPushPermission = async () => {
     const next = await requestPushPermission();
-    setPermissionState(next);
-    if (next === 'granted') {
-      showToast('Notificaciones push activadas.');
-    } else if (next === 'denied') {
-      showToast('El navegador bloqueó el permiso de notificaciones.');
+    if (next !== 'granted') {
+      setPermissionState(next);
+      if (next === 'denied') {
+        showToast('El navegador bloqueó el permiso de notificaciones.');
+      }
+      return;
+    }
+    if (!user?.uid) {
+      setPermissionState('setup-required');
+      showToast('Inicia sesión para activar las notificaciones de este teléfono.');
+      return;
+    }
+    try {
+      await registerDevicePushToken(user.uid);
+      setPermissionState('granted');
+      showToast('Notificaciones activadas. Llegarán aunque la página esté cerrada.');
+    } catch (error) {
+      console.error('Could not register this device for remote push notifications:', error);
+      setPermissionState('setup-required');
+      showToast('No se pudo conectar el envío remoto. Falta terminar la configuración de Firebase.');
     }
   };
 
